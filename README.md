@@ -24,7 +24,7 @@ domains.txt
                                               │
               endpoint / secret / bulut URL çıkar + gürültüyü ele
                                               │
-                                        sonuc.txt + sonuc.log
+                                   sonuc.txt (+ sonuc.log, -l ile)
 ```
 
 1. **Crawl:** [katana](https://github.com/projectdiscovery/katana) ile hedefleri gezer, bulduğu `.js` dosyalarını toplar. jQuery, Bootstrap, Google Analytics gibi bilinen kütüphane ve 3rd-party dosyaları baştan eler.
@@ -100,12 +100,13 @@ bulur -h
 ## Kullanım
 
 ```bash
-bulur domains.txt [-o sonuc.txt] [-v] [-q] [-w] [-h]
+bulur domains.txt [-o sonuc.txt] [-l] [-v] [-q] [-w] [-h]
 ```
 
 | Bayrak | Açıklama |
 |--------|----------|
-| `-o dosya` | Rapor dosyası (varsayılan: `bulur_<tarih>.txt`). Log aynı yere `<ad>.log` olarak yazılır. |
+| `-o dosya` | Rapor dosyası (varsayılan: `bulur_<tarih>.txt`) |
+| `-l` | Log dosyası da yaz: raporun yanına `<ad>.log` (varsayılan: kapalı) |
 | `-v` | Ayrıntılı: katana'nın gezdiği her URL'yi ve her dosyanın durumunu terminalde göster |
 | `-q` | Sessiz: terminalde sadece adım başlıkları ve özet |
 | `-w` | Pasif kaynaklar: gau/waybackurls ile arşivden de JS topla |
@@ -128,8 +129,8 @@ https://app.example.com
 # normal tarama
 bulur domains.txt
 
-# arşiv (Wayback) JS'leri de dahil, raporu hedef.txt'ye yaz
-bulur domains.txt -w -o hedef.txt
+# arşiv (Wayback) JS'leri de dahil, raporu hedef.txt'ye, logu hedef.log'a yaz
+bulur domains.txt -w -l -o hedef.txt
 
 # daha derin crawl, hedef başına en fazla 5 dakika, ayrıntılı çıktı
 DEPTH=5 KTIME=5m bulur domains.txt -v
@@ -166,7 +167,7 @@ Rapor üç bölümden oluşur. Her bulgunun yanında **hangi JS dosyasından gel
 
 ```text
 # bulur — Sat Dec  5 00:06:42 +03 2026
-# hedef listesi: domains.txt | komut: bulur domains.txt -w -o hedef.txt
+# hedef listesi: domains.txt | komut: bulur domains.txt -w -l -o hedef.txt
 
 ## 1) OLASI SECRET / TOKEN  (once bunlara bak; false-positive olabilir, dogrula)
   AIzaSyXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX                  <= https://app.example.com/js/main.js
@@ -194,7 +195,7 @@ Rapor üç bölümden oluşur. Her bulgunun yanında **hangi JS dosyasından gel
 - **Bölüm 2 (Endpoint):** Domain → JS dosyası → o dosyadaki yollar. Göreli yollar (`/api/...`) her zaman listelenir; tam URL'ler sadece hedef domaine aitse listelenir.
 - **Bölüm 3 (Bulut):** Açık S3 bucket, okunabilir Firebase veritabanı (`https://<proje>.firebaseio.com/.json`), yanlış yapılandırılmış Azure Blob vb. için başlangıç noktası. Bu adresler hedefin **kendi** kaynağı olmayabilir (3rd-party CDN olabilir); test etmeden önce scope'a dahil olduğundan emin ol.
 
-Ayrıntılı log (`<ad>.log`) her JS dosyasının neden alındığını / atlandığını (`[dl] HATA HTTP 404`, `[js] ELENDI (vendor)` vb.) ve dosya başına bulgu sayısını içerir.
+`-l` verilirse yazılan ayrıntılı log (`<ad>.log`) her JS dosyasının neden alındığını / atlandığını (`[dl] HATA HTTP 404`, `[js] ELENDI (vendor)` vb.) ve dosya başına bulgu sayısını içerir.
 
 ---
 

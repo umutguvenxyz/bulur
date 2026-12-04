@@ -6,14 +6,16 @@ export LC_ALL=C
 #  bulur — domainleri tara, JS topla, endpoint/secret satirlarini
 #          hangi domain/URL'den geldigiyle birlikte dosyaya yaz.
 #
-#  Kullanim:  bulur domains.txt [-o sonuc.txt] [-v] [-q] [-w] [-h]
+#  Kullanim:  bulur domains.txt [-o sonuc.txt] [-l] [-v] [-q] [-w] [-h]
 #    -o dosya   sonuc dosyasi (varsayilan: bulur_<tarih>.txt)
+#    -l         log dosyasi da yaz: sonuc dosyasinin yanina <ad>.log
+#               (her JS neden alindi/atlandi, hatalar, dosya basi bulgu sayisi)
 #    -v         ayrintili: katana'nin gezdigi HER URL'yi de goster
 #    -q         sessiz: terminalde sadece adim basliklari ve ozet
 #    -w         pasif kaynaklar: gau/waybackurls ile arsivden de JS topla
 #               (katana ile paralel; httpx ile canli olanlar indirilir)
 #    -h         bu yardimi goster
-#  Tum log ayrica sonuc dosyasinin yanina <ad>.log olarak yazilir.
+#  Log varsayilan olarak KAPALI; sadece -l verilirse yazilir.
 #
 #  NOT: Sadece izinli oldugun (bug bounty scope'u / kendi
 #       sistemlerin) hedeflerde kullan.
@@ -39,7 +41,7 @@ export LC_ALL=C
 #  Ornekler:
 #    bulur domains.txt                     # normal tarama
 #    bulur domains.txt -w -o hedef.txt     # + arsiv (wayback) JS'leri
-#    DEPTH=5 KTIME=5m bulur domains.txt -v # derin crawl, ayrintili log
+#    DEPTH=5 KTIME=5m bulur domains.txt -l # derin crawl, log dosyasi ile
 #    KEEP_JS=1 bulur domains.txt -q        # sessiz, JS'leri sakla
 #
 #  Gerekli: katana, curl | Opsiyonel: js-beautify, gau/waybackurls, httpx
@@ -58,10 +60,11 @@ usage() {
 
 # --- argumanlar ---
 ARGS="$*"   # rapor basligi icin (shift'ten once sakla)
-INPUT="" OUT="" VERBOSE=0 QUIET=0 PASSIVE="${PASSIVE:-0}"
+INPUT="" OUT="" VERBOSE=0 QUIET=0 LOGON=0 PASSIVE="${PASSIVE:-0}"
 while [ $# -gt 0 ]; do
   case $1 in
     -o) [ $# -ge 2 ] || usage; OUT=$2; shift 2 ;;
+    -l) LOGON=1; shift ;;
     -v) VERBOSE=1; shift ;;
     -q) QUIET=1; shift ;;
     -w) PASSIVE=1; shift ;;
@@ -73,9 +76,15 @@ done
 [[ -n "$INPUT" && -f "$INPUT" ]] || usage
 OUT="${OUT:-bulur_$(date +%Y%m%d_%H%M%S).txt}"
 case $OUT in
-  *.txt) LOG="${OUT%.txt}.log" ;;
-  *)     LOG="$OUT.log" ;;
+  *.txt) OUTBASE="${OUT%.txt}" ;;
+  *)     OUTBASE="$OUT" ;;
 esac
+# log sadece -l ile; kapaliyken tum log yazimlari /dev/null'a gider (kod yollari ayni kalir)
+if [ "$LOGON" = 1 ]; then LOG="$OUTBASE.log"; LOGTXT=" | log: $LOG"
+else                      LOG=/dev/null;      LOGTXT=""; fi
+# sonuc klasoru bastan kontrol (log kapaliyken bunu yakalayan baska yer yok -> tarama bosa gitmesin)
+OUTDIR=$(dirname -- "$OUT")
+[ -d "$OUTDIR" ] && [ -w "$OUTDIR" ] || { echo "[!] sonuc klasoru yok / yazilamiyor: $OUTDIR" >&2; exit 1; }
 
 DEPTH="${DEPTH:-3}"
 CONC="${CONC:-20}"
@@ -138,7 +147,8 @@ trap 'if [ -n "${PPID_PASSIVE:-}" ]; then killtree "$PPID_PASSIVE"; fi; rm -rf "
 
 # --- log yardimcilari: terminal + log dosyasi ---
 : > "$LOG"
-sink() { if [ "$QUIET" = 1 ]; then cat >> "$LOG"; else tee -a "$LOG"; fi; }
+# sink: hata kuyrugu vb. -q'da sadece log'a; log kapaliysa (-l yok) kaybolmasin diye terminale
+sink() { if [ "$QUIET" = 1 ] && [ "$LOGON" = 1 ]; then cat >> "$LOG"; else tee -a "$LOG"; fi; }
 say()  { printf '%s\n' "$*" | tee -a "$LOG"; }
 ts()   { printf '[%02d:%02d]' $((SECONDS / 60)) $((SECONDS % 60)); }
 # her-dosya detay satiri: log'a her zaman, terminale sadece -v modunda
@@ -309,7 +319,7 @@ export SCOPE_ONLY="${SCOPE_ONLY:-1}"
 export CLOUD_RE
 export -f dl extract hashf detail scope_filter
 
-say "# bulur basladi: $(date) | hedef: $INPUT | sonuc: $OUT | log: $LOG${PTOOL:+ | pasif: $PTOOL}"
+say "# bulur basladi: $(date) | hedef: $INPUT | sonuc: $OUT$LOGTXT${PTOOL:+ | pasif: $PTOOL}"
 
 # --- hedef domain listesi: girdi satirlarindan sade host cikar (sema/yol/port/*. at, yorumlari atla) ---
 # hem rapor scope filtresi (SCOPE_ONLY) hem pasif kaynak icin kullanilir
@@ -470,17 +480,17 @@ done < "$WORK/index.tsv" | sort -u > "$WORK/cloud.txt"
   echo
   echo "## 3) BULUT SERVISLERI  (scope disi ama ilginc: firebase, s3, azure blob, api gateway... erisimi/izni elle kontrol et)"
   if [ -s "$WORK/cloud.txt" ]; then cat "$WORK/cloud.txt"; else echo "  (bulunamadi)"; fi
-} > "$OUT"
+} > "$OUT" || { echo "[!] sonuc dosyasi yazilamadi: $OUT" >&2; exit 1; }   # {..} > yonlendirme hatasi set -e'yi tetiklemez
 
 if [ "$KEEP_JS" = 1 ]; then
-  JSDIR="${LOG%.log}_js"
+  JSDIR="${OUTBASE}_js"
   mkdir -p "$JSDIR"
   cp "$WORK"/js/*.js "$WORK/map.tsv" "$JSDIR"/ 2>/dev/null || true
   say "    [i] JS dosyalari: $JSDIR (hash -> URL: map.tsv)"
 fi
 
 NHIT=$(find "$WORK/res" -type f | wc -l | tr -d ' ')
-NSEC=$(cat "$WORK"/res/*.tsv 2>/dev/null | awk -F'\t' '$1=="secret"{n++} END{print n+0}')
-NAPI=$(cat "$WORK"/res/*.tsv 2>/dev/null | awk -F'\t' '$1=="api"{n++}    END{print n+0}')
-NCLD=$(cat "$WORK"/res/*.tsv 2>/dev/null | awk -F'\t' '$1=="cloud"{n++}  END{print n+0}')
-say "$(ts) [+] Bitti (toplam ${SECONDS}s). $NHIT dosyada: $NSEC olasi secret, $NAPI api yolu, $NCLD bulut URL -> $OUT | log: $LOG"
+NSEC=$( (cat "$WORK"/res/*.tsv 2>/dev/null || true) | awk -F'\t' '$1=="secret"{n++} END{print n+0}')
+NAPI=$( (cat "$WORK"/res/*.tsv 2>/dev/null || true) | awk -F'\t' '$1=="api"{n++}    END{print n+0}')
+NCLD=$( (cat "$WORK"/res/*.tsv 2>/dev/null || true) | awk -F'\t' '$1=="cloud"{n++}  END{print n+0}')
+say "$(ts) [+] Bitti (toplam ${SECONDS}s). $NHIT dosyada: $NSEC olasi secret, $NAPI api yolu, $NCLD bulut URL -> $OUT$LOGTXT"

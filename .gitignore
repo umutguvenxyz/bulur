@@ -1,0 +1,18 @@
+# bulur ciktilari (rapor / log / saklanan JS) - hedef verisi repoya girmesin
+bulur_*.txt
+*.log
+*_js/
+
+# hedef listeleri
+domains*.txt
+targets*.txt
+scope*.txt
+
+# yedekler / gecici dosyalar
+*.bak
+*.bak.*
+*.tmp
+*.cast
+
+# sistem
+.DS_Store
