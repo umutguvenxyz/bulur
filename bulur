@@ -1,0 +1,486 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export LC_ALL=C
+
+# ============================================================
+#  bulur — domainleri tara, JS topla, endpoint/secret satirlarini
+#          hangi domain/URL'den geldigiyle birlikte dosyaya yaz.
+#
+#  Kullanim:  bulur domains.txt [-o sonuc.txt] [-v] [-q] [-w] [-h]
+#    -o dosya   sonuc dosyasi (varsayilan: bulur_<tarih>.txt)
+#    -v         ayrintili: katana'nin gezdigi HER URL'yi de goster
+#    -q         sessiz: terminalde sadece adim basliklari ve ozet
+#    -w         pasif kaynaklar: gau/waybackurls ile arsivden de JS topla
+#               (katana ile paralel; httpx ile canli olanlar indirilir)
+#    -h         bu yardimi goster
+#  Tum log ayrica sonuc dosyasinin yanina <ad>.log olarak yazilir.
+#
+#  NOT: Sadece izinli oldugun (bug bounty scope'u / kendi
+#       sistemlerin) hedeflerde kullan.
+#
+#  Ayarlar (env):
+#    DEPTH=3          katana crawl derinligi
+#    CONC=20          katana: hedef basina es zamanli istek
+#    KPAR=10          katana: ayni anda taranan hedef sayisi
+#    KTIME=           katana: hedef basina max crawl suresi (orn 5m). bos = sinirsiz
+#    DL_JOBS=32       paralel indirme sayisi
+#    KEEP_JS=0        1 = indirilen JS'leri sonuc dosyasinin yanina kaydet
+#    VENDOR_RE=...    dosya adinda bu regex gecerse atlanir
+#    INTEREST_RE=...  hangi satirlarin raporlanacagi (regex)
+#    PASSIVE=0        1 = -w ile ayni (arsiv kaynaklari acik)
+#    P_MAXTIME=10     pasif (arsiv) URL'ler icin indirme zaman asimi (sn)
+#    BEAUTIFY=1       0 = js-beautify adimini kapat
+#    BEAUTIFY_MAX=3000000  bundan buyuk (byte) JS'ler beautify edilmeden taranir
+#    SCOPE_ONLY=1     rapordaki mutlak URL'ler sadece hedef domain(ler)e aitse kalir
+#                     (girdideki host + alt domainleri; goreli yollar hep kalir). 0 = kapat
+#    CLOUD_RE=...     scope disi olsa da TUTULAN bulut host'lari (firebase, s3, azure blob...)
+#                     -> raporda ayri bolum: "3) BULUT SERVISLERI". bos = kapat
+#
+#  Ornekler:
+#    bulur domains.txt                     # normal tarama
+#    bulur domains.txt -w -o hedef.txt     # + arsiv (wayback) JS'leri
+#    DEPTH=5 KTIME=5m bulur domains.txt -v # derin crawl, ayrintili log
+#    KEEP_JS=1 bulur domains.txt -q        # sessiz, JS'leri sakla
+#
+#  Gerekli: katana, curl | Opsiyonel: js-beautify, gau/waybackurls, httpx
+# ============================================================
+
+# kullanim: usage [cikis_kodu]  -> -h ile 0 (stdout), hatali kullanimda 1 (stderr)
+# yardim metni yukaridaki aciklama blogundan okunur (tek yerden guncellenir)
+usage() {
+  local rc=${1:-1}
+  { echo
+    sed -n '/^# =====/,/^# =====/{ /^# =====/d; s/^#  \{0,1\}//; s/^#$//; p; }' "$0"
+    echo
+  } | if [ "$rc" = 0 ]; then cat; else cat >&2; fi
+  exit "$rc"
+}
+
+# --- argumanlar ---
+ARGS="$*"   # rapor basligi icin (shift'ten once sakla)
+INPUT="" OUT="" VERBOSE=0 QUIET=0 PASSIVE="${PASSIVE:-0}"
+while [ $# -gt 0 ]; do
+  case $1 in
+    -o) [ $# -ge 2 ] || usage; OUT=$2; shift 2 ;;
+    -v) VERBOSE=1; shift ;;
+    -q) QUIET=1; shift ;;
+    -w) PASSIVE=1; shift ;;
+    -h|--help) usage 0 ;;
+    -*) echo "[!] bilinmeyen secenek: $1" >&2; usage ;;
+    *)  INPUT=$1; shift ;;
+  esac
+done
+[[ -n "$INPUT" && -f "$INPUT" ]] || usage
+OUT="${OUT:-bulur_$(date +%Y%m%d_%H%M%S).txt}"
+case $OUT in
+  *.txt) LOG="${OUT%.txt}.log" ;;
+  *)     LOG="$OUT.log" ;;
+esac
+
+DEPTH="${DEPTH:-3}"
+CONC="${CONC:-20}"
+KPAR="${KPAR:-10}"
+KTIME="${KTIME:-}"
+DL_JOBS="${DL_JOBS:-32}"
+KEEP_JS="${KEEP_JS:-0}"
+P_MAXTIME="${P_MAXTIME:-10}"
+BEAUTIFY="${BEAUTIFY:-1}"
+BEAUTIFY_MAX="${BEAUTIFY_MAX:-3000000}"   # bu boyuttan (byte) buyuk JS beautify edilmez (python js-beautify ~2sn/MB)
+UA="${UA:-Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36}"
+DEF_VENDOR_RE='jquery|bootstrap|gtag|gtm\.js|analytics|polyfill|react|vue\.min|angular|modernizr|lodash|moment|hotjar|recaptcha|fbevents|datatables|kendo|tinymce|ckeditor|codemirror|xlsx|filesaver|jstree|select2|swiper|slick|owl\.carousel|chart(\.min|js)|highcharts|fullcalendar|pdfmake|mathjax|popper|tippy|flatpickr|dropzone|font-?awesome|three\.min|d3\.min|sweetalert|toastr|moment-timezone'
+VENDOR_RE="${VENDOR_RE:-$DEF_VENDOR_RE}"
+# 3rd-party CDN / tracker hostlari (zaten scope disi)
+HOST_RE='^https?://([^/]*\.)?(googletagmanager|google-analytics|doubleclick|googlesyndication|gstatic|facebook\.net|hotjar|clarity\.ms|cdnjs\.cloudflare|jsdelivr|unpkg|cloudflareinsights)\.'
+# Sadece API yollari + secret/token cikarilir. Satirin tamami degil, degerin KENDISI alinir.
+# NOT: regexte {n} oldugu icin default'u AYRI degiskende tut; dogrudan ${X:-...{n}...}
+#      yazarsan bash ilk } ile ifadeyi kapatir ve regex bozulur.
+# 1) API / endpoint: "GENIS YAKALA + AGRESIF FILTRELE" (LinkFinder tarzi)
+#    a) tirnak/backtick icindeki TUM path-benzeri string'ler:
+#       "https://..", "//host/..", "/..", "./..", "../..", "a/b..", "x.php?.."
+#    b) eski api-isaretli yollar (/api, /v1, /graphql, /rest, dinamik uclar) -> tirnaksiz olsa da
+#    Yanlis pozitifleri NOISE_RE eler (3rd-party, statik dosya, MIME, tarih formati, modul yolu...)
+JQ='["'"'"'`]'                        # acilis/kapanis: " ' `
+JC='[A-Za-z0-9_~.%/?=&+:@!$#{}-]'     # string icinde izinli karakter (bosluk, , ; ( ) yok -> kod parcasi yakalanmaz)
+JR='[A-Za-z0-9_${}-]'                 # goreli yolun ilk karakteri (${ ile baslayan template literal dahil)
+# NOT: BSD grep RE_DUP_MAX=255 -> {n,m} sinirlari 255'i asmamali (250 = guvenli)
+OLD_API_RE='/api(/[A-Za-z0-9._~%?=&+-]+)+|/graphql[A-Za-z0-9._~%/?=&+-]*|/rest/[A-Za-z0-9._~%?=&+-]+|/v[0-9]+/[A-Za-z0-9._~%?=&+-]+|/[A-Za-z0-9._~%/-]+\.(json|php|aspx?|ashx|jsp|do|action|cgi)([?][A-Za-z0-9._~%=&+-]*)?'
+DEF_API_RE="${JQ}(https?://${JC}{3,250}|/${JC}{1,250}|\.\.?/${JC}{1,250}|${JR}[A-Za-z0-9_.\${}-]*/${JC}{1,250}|[A-Za-z0-9_-]+\.(json|php|aspx?|ashx|jsp|do|action|cgi)([?]${JC}{0,200})?)${JQ}|${OLD_API_RE}"
+API_RE="${API_RE:-$DEF_API_RE}"
+# Atilacak gurultu (genis yakalama oldugu icin AGRESIF): 3rd-party, xml namespace,
+# statik dosyalar, MIME tipleri, tarih formatlari, webpack/modul yollari, anlamsiz kisa degerler
+DEF_NOISE_RE='googletagmanager|google-analytics|doubleclick|googlesyndication|gstatic|facebook\.(net|com)|hotjar|clarity\.ms|cdnjs|jsdelivr|unpkg|cloudflareinsights|w3\.org|schema\.org|example\.(com|org|net)|sizzlejs|jquery|mozilla\.org|git(hub|lab)\.com|npmjs|purl\.org|xmlns|/TR/|fonts\.googleapis|youtube\.com|youtu\.be|twitter\.com|linkedin\.com|instagram\.com|reactjs\.org|react\.dev|vuejs\.org|angular\.io|stackoverflow\.com|wikipedia\.org|creativecommons\.org|apache\.org|opensource\.org|getbootstrap|fontawesome|sentry\.io|momentjs|lodash\.com|polyfill\.io|node_modules|webpack|\.(png|jpe?g|gif|svg|css|s[ac]ss|less|woff2?|ttf|eot|otf|ico|map|m?jsx?|tsx?|vue|webp|avif|bmp|mp[34]|webm|ogg|wav)([?#]|$)|^(text|application|image|audio|video|font|multipart|model|message)/[a-z0-9.+-]+$|^(d{1,4}|m{1,4}|y{2,4}|h{1,2})[/.-]|^[0-9./:+-]+$|^/+$|^\.\.?/[a-z0-9_-]*$|^.{1,2}$|^[a-z]/[a-z]+$|^[a-z]+/[a-z]$|^(and|for)/(or|in)$|^https?/[0-9.]+$|^sha-?[0-9]+/[0-9]+$|githubusercontent\.com|webkit\.org|chromium\.org|crbug\.com|bugzilla\.|^(core-js|babel-runtime|regenerator-runtime|react-dom|rxjs|tslib|readable-stream)/'
+NOISE_RE="${NOISE_RE:-$DEF_NOISE_RE}"
+# Bulut / PaaS host'lari: scope disinda olsa bile ilginc (acik bucket, firebase db, api gateway...)
+# host'un SONUNA uyar (orn bucket.s3.eu-west-1.amazonaws.com, proje.firebaseio.com)
+DEF_CLOUD_RE='(^|\.)(firebaseio\.com|firebasedatabase\.app|firebaseapp\.com|firebasestorage\.app|firebasestorage\.googleapis\.com|web\.app|appspot\.com|amazonaws\.com|cloudfront\.net|awsapps\.com|amplifyapp\.com|on\.aws|storage\.googleapis\.com|run\.app|cloudfunctions\.net|blob\.core\.windows\.net|file\.core\.windows\.net|azurewebsites\.net|azurestaticapps\.net|azure-api\.net|azureedge\.net|azurefd\.net|cloudapp\.azure\.com|database\.windows\.net|digitaloceanspaces\.com|ondigitalocean\.app|herokuapp\.com|onrender\.com|fly\.dev|supabase\.co|vercel\.app|netlify\.app|pages\.dev|workers\.dev|r2\.dev|r2\.cloudflarestorage\.com|backblazeb2\.com|wasabisys\.com|oraclecloud\.com|aliyuncs\.com|myqcloud\.com|algolia\.net|algolianet\.com|mongodb\.net|elastic-cloud\.com|cloud\.es\.io|ngrok\.io|ngrok-free\.app)$'
+CLOUD_RE="${CLOUD_RE-$DEF_CLOUD_RE}"
+# 2a) Bilinen formatli anahtarlar (AWS, Google, GitHub, Slack, Stripe, JWT, PEM)
+DEF_SECRET_RE='AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|gh[pousr]_[0-9A-Za-z]{36}|xox[baprs]-[0-9A-Za-z-]{10,48}|sk_live_[0-9A-Za-z]{16,}|pk_live_[0-9A-Za-z]{16,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{6,}|-----BEGIN [A-Z ]*PRIVATE KEY-----'
+SECRET_RE="${SECRET_RE:-$DEF_SECRET_RE}"
+# 2b) key/token/secret = "deger" seklindeki atamalar
+DEF_SECRET_ASSIGN_RE='(api[_-]?key|apikey|client[_-]?secret|secret[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|authorization|password|passwd)[^A-Za-z0-9]{1,4}[A-Za-z0-9_+./=-]{8,80}'
+SECRET_ASSIGN_RE="${SECRET_ASSIGN_RE:-$DEF_SECRET_ASSIGN_RE}"
+
+# --- gerekli araclar ---
+for bin in katana curl; do
+  command -v "$bin" >/dev/null 2>&1 || { echo "[!] '$bin' bulunamadi, kurman lazim." >&2; exit 1; }
+done
+
+# --- gecici calisma klasoru ---
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/bulur.XXXXXX")
+mkdir -p "$WORK/js" "$WORK/res" "$WORK/tmp"
+: > "$WORK/map.tsv"; : > "$WORK/dlstat"; : > "$WORK/js_urls.txt"
+PPID_PASSIVE=""
+# cikista (Ctrl-C dahil) arka plandaki pasif isi ve TUM torunlarini oldur
+# (waybackurls pipeline icinde torun process -> pkill -P yetmez, agaci gez)
+killtree() { local c; for c in $(pgrep -P "$1" 2>/dev/null); do killtree "$c"; done; kill "$1" 2>/dev/null || true; }
+trap 'if [ -n "${PPID_PASSIVE:-}" ]; then killtree "$PPID_PASSIVE"; fi; rm -rf "$WORK"' EXIT
+
+# --- log yardimcilari: terminal + log dosyasi ---
+: > "$LOG"
+sink() { if [ "$QUIET" = 1 ]; then cat >> "$LOG"; else tee -a "$LOG"; fi; }
+say()  { printf '%s\n' "$*" | tee -a "$LOG"; }
+ts()   { printf '[%02d:%02d]' $((SECONDS / 60)) $((SECONDS % 60)); }
+# her-dosya detay satiri: log'a her zaman, terminale sadece -v modunda
+detail() {
+  printf '%s\n' "$1" >> "$LOG"
+  if [ "${VERBOSE:-0}" = 1 ]; then printf '%s\n' "$1"; fi
+}
+# canli ilerleme cubugu (gercek yuzde): arka plandaki PID bitene kadar statfile'i say
+# kullanim: watch_progress <pid> <toplam> <statfile> <etiket>
+watch_progress() {
+  local pid=$1 total=$2 sf=$3 label=$4 n pct
+  if [ "$QUIET" = 1 ] || [ "$VERBOSE" = 1 ]; then wait "$pid" 2>/dev/null || true; return 0; fi
+  while kill -0 "$pid" 2>/dev/null; do
+    n=$(wc -l < "$sf" 2>/dev/null || echo 0); n=${n//[^0-9]/}; [ -n "$n" ] || n=0
+    pct=0; if [ "$total" -gt 0 ]; then pct=$(( n * 100 / total )); fi
+    printf '\r    %s %d/%d (%%%d)      ' "$label" "$n" "$total" "$pct" >&2
+    sleep 0.3
+  done
+  n=$(wc -l < "$sf" 2>/dev/null || echo 0); n=${n//[^0-9]/}; [ -n "$n" ] || n=0
+  pct=0; if [ "$total" -gt 0 ]; then pct=$(( n * 100 / total )); fi
+  printf '\r    %s %d/%d (%%%d)            \n' "$label" "$n" "$total" "$pct" >&2
+  wait "$pid" 2>/dev/null || true
+}
+
+if command -v md5 >/dev/null 2>&1; then
+  hashf() { md5 -q "$1"; }
+else
+  hashf() { md5sum "$1" | cut -d' ' -f1; }
+fi
+
+# --- worker: indir + neden atlandigini logla ---
+# arguman: "<max-time>\t<url>" (pasif URL'ler daha kisa timeout alir) ya da sadece "<url>"
+dl() {
+  local url=$1 mt=30 tmp h code size first
+  case $url in *$'\t'*) mt=${url%%$'\t'*}; url=${url#*$'\t'} ;; esac
+  tmp=$(mktemp "$WORK/tmp/dl.XXXXXX")
+  code=$(curl -sSL --compressed --connect-timeout 10 --max-time "$mt" --retry 1 \
+           -A "$UA" -o "$tmp" -w '%{http_code}' "$url" 2>/dev/null) || true
+  [ -n "$code" ] || code=000
+  size=$(( $(wc -c < "$tmp") ))
+  first=$(head -c 256 "$tmp" | tr -d ' \t\r\n' | cut -c1)
+
+  if [ "$code" = 000 ]; then
+    detail "    [dl] HATA  baglanti yok / zaman asimi   $url"; echo hata >> "$WORK/dlstat"
+  elif [ "${code#2}" = "$code" ]; then
+    detail "    [dl] HATA  HTTP $code                    $url"; echo hata >> "$WORK/dlstat"
+  elif [ "$size" -le 200 ]; then
+    detail "    [dl] ATLA  cok kucuk (${size}B)          $url"; echo atla >> "$WORK/dlstat"
+  elif [ "$first" = "<" ]; then
+    detail "    [dl] ATLA  JS degil, HTML dondu         $url"; echo atla >> "$WORK/dlstat"
+  else
+    h=$(hashf "$tmp")
+    if [ -e "$WORK/js/$h.js" ]; then
+      rm -f "$tmp"
+      detail "    [dl] OK    ${size}B (ayni icerik zaten var) $url"
+    else
+      mv -f "$tmp" "$WORK/js/$h.js"
+      detail "    [dl] OK    ${size}B                       $url"
+    fi
+    printf '%s\t%s\n' "$h" "$url" >> "$WORK/map.tsv"
+    echo ok >> "$WORK/dlstat"
+    return 0
+  fi
+  rm -f "$tmp"
+}
+
+# --- worker: SADECE api yolu + secret/token cikar (deger bazli, etiketli) ---
+# --- siniflandir: her endpoint'e etiket bas -> "api<TAB>deger" ya da "cloud<TAB>deger" ---
+# goreli yollar (/api/.., a/b) ve host'u tamamen template olanlar (https://${host}/..) -> api
+# mutlak URL (http://, https://, //):
+#   host scope.txt'teki bir hedef ya da alt domaini ise  -> api   (sakarya.bel.tr -> rehber.sakarya.bel.tr)
+#   degilse ama CLOUD_RE'ye uyuyorsa (firebase, s3...)    -> cloud (raporda ayri bolum)
+#   ikisi de degilse                                      -> atilir (SCOPE_ONLY=0 ise api olarak kalir)
+scope_filter() {
+  local on=${SCOPE_ONLY:-1}
+  [ -s "$WORK/scope.txt" ] || on=0
+  awk -v sf="$WORK/scope.txt" -v on="$on" '
+    BEGIN { cre = ENVIRON["CLOUD_RE"]; if (on == 1) while ((getline d < sf) > 0) if (d != "") S[++n] = d }
+    {
+      v = tolower($0)
+      if (v !~ /^(https?:)?\/\//) { print "api\t" $0; next }
+      hst = v; sub(/^(https?:)?\/\//, "", hst); sub(/[\/?#].*$/, "", hst)
+      sub(/^.*@/, "", hst); sub(/:.*$/, "", hst); sub(/\.$/, "", hst)
+      # template host: tamamen ${..} ise kalir; ${sub}.x.com gibi ise son } sonrasi kisim karsilastirilir
+      if (index(hst, "${")) { sub(/^.*[}]/, "", hst); sub(/^\./, "", hst); if (hst == "") { print "api\t" $0; next } }
+      for (i = 1; i <= n; i++) {
+        d = S[i]; ld = length(d); lh = length(hst)
+        if (hst == d || (lh > ld && substr(hst, lh - ld) == "." d)) { print "api\t" $0; next }
+      }
+      if (cre != "" && hst ~ cre) { print "cloud\t" $0; next }
+      if (on != 1) print "api\t" $0
+    }'
+}
+
+extract() {
+  local h=${1:-} url f src na ns
+  [ -n "$h" ] || return 0
+  f="$WORK/js/$h.js"; src=$f
+  url=$(awk -F'\t' -v h="$h" '$1==h{print $2; exit}' "$WORK/map.tsv")
+  # minified tek satiri coz: js-beautify varsa okunur hale getir (basarisizsa ham dosya)
+  # cok buyuk bundle'lar atlanir (python js-beautify yavas -> tarama takilmasin)
+  if [ "${JSB:-0}" = 1 ] && [ "$(( $(wc -c < "$f") ))" -gt "${BEAUTIFY_MAX:-3000000}" ]; then
+    detail "    [ara] beautify atlandi (dosya > ${BEAUTIFY_MAX:-3000000}B)   $url"
+  elif [ "${JSB:-0}" = 1 ]; then
+    if js-beautify "$f" > "$WORK/tmp/$h.b.js" 2>/dev/null && [ -s "$WORK/tmp/$h.b.js" ]; then
+      src="$WORK/tmp/$h.b.js"
+    else
+      rm -f "$WORK/tmp/$h.b.js"
+    fi
+  fi
+  {
+    # genis yakala -> tirnaklari at -> siniflandir (api/cloud) -> api'leri NOISE_RE ile agresif ele
+    # cloud satirlari NOISE'a girmez: bucket'taki .js/.png bile bucket adini ele verir
+    # (JSON icindeki kacisli slash'lar: "https:\/\/x\/api" ve \u002f -> / ; yoksa yakalanmaz)
+    sed -e 's#\\/#/#g' -e 's#\\u002[fF]#/#g' "$src" 2>/dev/null \
+      | grep -aoiE "$API_RE" 2>/dev/null \
+      | sed -E 's/^["'\''`]//; s/["'\''`]$//' \
+      | scope_filter > "$WORK/tmp/$h.ep" || true
+    grep '^cloud	' "$WORK/tmp/$h.ep" || true
+    grep '^api	' "$WORK/tmp/$h.ep" | cut -f2- | grep -Eiv "$NOISE_RE" | awk '{print "api\t" $0}' || true
+    rm -f "$WORK/tmp/$h.ep"
+    # secret'lar ham dosyadan (beautify bosluk/format degistirebilir)
+    grep -aoE  "$SECRET_RE" "$f" 2>/dev/null        | awk '{print "secret\t" $0}'
+    grep -aoiE "$SECRET_ASSIGN_RE" "$f" 2>/dev/null | awk '{print "secret\t" $0}'
+  } | awk -F'\t' '!seen[$0]++' > "$WORK/res/$h.tsv" || true
+  [ "$src" = "$f" ] || rm -f "$src"
+
+  if [ -s "$WORK/res/$h.tsv" ]; then
+    na=$(awk -F'\t' '$1=="api"{n++}    END{print n+0}' "$WORK/res/$h.tsv")
+    ns=$(awk -F'\t' '$1=="secret"{n++} END{print n+0}' "$WORK/res/$h.tsv")
+    detail "    [ara] api:$na secret:$ns   $url"
+  else
+    rm -f "$WORK/res/$h.tsv"
+    detail "    [ara] temiz            $url"
+  fi
+  # islenen JS'i hemen sil (KEEP_JS=1 degilse) -> disk sismez
+  [ "${KEEP_JS:-0}" = 1 ] || rm -f "$f"
+  echo x >> "$WORK/arastat"
+}
+
+# --- opsiyonel araclar: yoksa uyari ver, o adimi atla (script kirilmaz) ---
+JSB=0
+if [ "$BEAUTIFY" = 1 ]; then
+  if command -v js-beautify >/dev/null 2>&1; then JSB=1
+  else say "    [!] js-beautify yok -> minified JS acilmadan taranacak (kur: npm i -g js-beautify)"; fi
+fi
+PTOOL="" HTTPX=0 HTTPX_BIN=""
+if [ "$PASSIVE" = 1 ]; then
+  if   command -v gau         >/dev/null 2>&1; then PTOOL=gau
+  elif command -v waybackurls >/dev/null 2>&1; then PTOOL=waybackurls
+  else say "    [!] -w: gau / waybackurls yok -> pasif kaynaklar atlaniyor"; PASSIVE=0; fi
+  # dikkat: python'un 'httpx' CLI'i da ayni adla gelir; projectdiscovery httpx'i -mc bayragindan tani
+  if [ "$PASSIVE" = 1 ]; then
+    #   PATH'teki tum httpx'ler + ~/go/bin denenir. grep -q KULLANMA: erken cikar -> httpx SIGPIPE
+    #   alir -> pipefail ile kosul yanlislikla false olur.
+    OIFS=$IFS; IFS=$'\n'
+    for b in $(type -ap httpx 2>/dev/null) "$HOME/go/bin/httpx"; do
+      [ -x "$b" ] || continue
+      if "$b" -h 2>&1 | grep -- '-mc' >/dev/null; then HTTPX_BIN=$b; HTTPX=1; break; fi
+    done
+    IFS=$OIFS
+    [ "$HTTPX" = 1 ] || say "    [!] -w: projectdiscovery httpx yok -> canlilik on-filtresi atlaniyor (tum arsiv URL'leri denenir)"
+  fi
+fi
+
+export WORK UA API_RE SECRET_RE SECRET_ASSIGN_RE NOISE_RE VENDOR_RE HOST_RE VERBOSE LOG KEEP_JS JSB BEAUTIFY_MAX
+export SCOPE_ONLY="${SCOPE_ONLY:-1}"
+export CLOUD_RE
+export -f dl extract hashf detail scope_filter
+
+say "# bulur basladi: $(date) | hedef: $INPUT | sonuc: $OUT | log: $LOG${PTOOL:+ | pasif: $PTOOL}"
+
+# --- hedef domain listesi: girdi satirlarindan sade host cikar (sema/yol/port/*. at, yorumlari atla) ---
+# hem rapor scope filtresi (SCOPE_ONLY) hem pasif kaynak icin kullanilir
+# (Windows: bastaki UTF-8 BOM atilir; satir sonu \r zaten [[:space:]] ile gider)
+sed $'1s/^\xef\xbb\xbf//' "$INPUT" | grep -v '^[[:space:]]*#' \
+  | sed -E 's/^[[:space:]]+//; s/[[:space:]].*$//; s|^[A-Za-z]+://||; s|^\*\.||; s|[/:?#].*$||; s|\.$||' \
+  | tr '[:upper:]' '[:lower:]' | grep . | sort -u > "$WORK/scope.txt" || true
+
+# --- 1b) pasif kaynak (arka planda, katana ile PARALEL): arsivden .js URL'leri ---
+: > "$WORK/passive_raw.txt"
+if [ "$PASSIVE" = 1 ]; then
+  cp "$WORK/scope.txt" "$WORK/pdomains.txt"
+  (
+    if [ "$PTOOL" = gau ]; then gau --threads 5 < "$WORK/pdomains.txt"
+    else waybackurls -no-subs < "$WORK/pdomains.txt"; fi 2>"$WORK/passive_err.log" \
+      | grep -aiE '^https?://[^?#]*\.js([?#]|$)' > "$WORK/passive_raw.txt" || true
+  ) &
+  PPID_PASSIVE=$!
+  say "$(ts) [*] pasif: $PTOOL arka planda calisiyor ($(wc -l < "$WORK/pdomains.txt" | tr -d ' ') domain)"
+fi
+
+# --- 1) katana ile JS URL'leri (canli log) ---
+NTARGET=$(grep -c '[^[:space:]]' "$INPUT" || true)
+T0=$SECONDS
+say "$(ts) [*] 1/3 Katana crawl: $NTARGET hedef, derinlik=$DEPTH${KTIME:+, hedef basina max $KTIME}"
+[ "$VERBOSE" = 1 ] || say "         (gezilen her URL'yi gormek icin -v; sadece bulunan JS'ler listelenir)"
+KARGS=(-list "$INPUT" -jc -d "$DEPTH" -c "$CONC" -p "$KPAR" -silent)
+[ -n "$KTIME" ] && KARGS+=(-ct "$KTIME")
+
+PROGF=0; if [ "$QUIET" != 1 ] && [ "$VERBOSE" != 1 ]; then PROGF=1; fi
+katana "${KARGS[@]}" 2>"$WORK/katana_err.log" \
+  | awk -v out="$WORK/js_urls.txt" -v stat="$WORK/kstat" -v logf="$LOG" \
+        -v total="$NTARGET" -v prog="$PROGF" '
+      BEGIN { vre=ENVIRON["VENDOR_RE"]; hre=ENVIRON["HOST_RE"]; v=ENVIRON["VERBOSE"] }
+      function emit(s){ print s >> logf; if (v==1) { print s; fflush() } }
+      {
+        sub(/#.*/, ""); if ($0 == "") next
+        crawled++
+        hu=$0; sub(/^https?:\/\//,"",hu); sub(/[\/:].*/,"",hu)
+        if (!(hu in H)) { H[hu]=1; hosts++ }
+        l = tolower($0)
+        if (l ~ /^https?:\/\/[^?]*\.js([?]|$)/ && !seen[$0]++) {
+          u = l; sub(/[?#].*/, "", u); n = split(u, a, "/")
+          if (l ~ hre)         { emit("    [js] ELENDI (3rd-party) " $0); skip++ }
+          else if (a[n] ~ vre) { emit("    [js] ELENDI (vendor)    " $0); skip++ }
+          else                 { emit("    [js] bulundu            " $0); print > out; found++ }
+        }
+        if (prog==1 && crawled % 40 == 0)
+          printf "\r    crawl: %d URL gezildi | %d JS | ~%d/%d host   ", crawled, found, hosts, total > "/dev/stderr"
+      }
+      END {
+        printf "%d %d %d\n", crawled, found, skip > stat
+        if (prog==1)
+          printf "\r    crawl: %d URL gezildi | %d JS | ~%d/%d host            \n", crawled, found, hosts, total > "/dev/stderr"
+      }' || true
+
+read -r NCRAWL NJS NSKIP < "$WORK/kstat" || { NCRAWL=0 NJS=0 NSKIP=0; }
+say "$(ts)     -> $NCRAWL URL gezildi, $NJS JS URL alindi, $NSKIP elendi ($((SECONDS - T0))s)"
+if [ "$NCRAWL" -eq 0 ]; then
+  say "    [!] katana hic URL dondurmedi. Hedefler erisilebilir mi? katana hata ciktisi:"
+  tail -n 5 "$WORK/katana_err.log" | sed 's/^/        /' | sink
+fi
+
+# indirme kuyrugu: "<max-time>\t<url>"
+awk '{print 30 "\t" $0}' "$WORK/js_urls.txt" > "$WORK/queue.txt"
+
+# --- 1c) pasif sonuclari birlestir: query at + dedup -> 3rd-party/vendor ele -> httpx canli ---
+if [ -n "$PPID_PASSIVE" ]; then
+  kill -0 "$PPID_PASSIVE" 2>/dev/null && say "$(ts)     pasif: $PTOOL bitmesi bekleniyor..."
+  wait "$PPID_PASSIVE" 2>/dev/null || true
+  PPID_PASSIVE=""   # bitti -> trap artik oldurmeye calismasin
+  NPRAW=$(wc -l < "$WORK/passive_raw.txt" | tr -d ' ')
+  awk -v kat="$WORK/js_urls.txt" -v logf="$LOG" '
+      BEGIN {
+        vre=ENVIRON["VENDOR_RE"]; hre=ENVIRON["HOST_RE"]
+        while ((getline k < kat) > 0) { sub(/[?#].*/, "", k); K[k]=1 }
+      }
+      {
+        u=$0; sub(/[?#].*/, "", u)
+        if (u in K || seen[u]++) next
+        l=tolower(u); n=split(l, a, "/")
+        if (l ~ hre)         { print "    [js] ELENDI (3rd-party) " u " (pasif)" >> logf; next }
+        if (a[n] ~ vre)      { print "    [js] ELENDI (vendor)    " u " (pasif)" >> logf; next }
+        print u
+      }' "$WORK/passive_raw.txt" > "$WORK/passive_cand.txt" || true
+  NPCAND=$(wc -l < "$WORK/passive_cand.txt" | tr -d ' ')
+  if [ "$HTTPX" = 1 ] && [ "$NPCAND" -gt 0 ]; then
+    "$HTTPX_BIN" -l "$WORK/passive_cand.txt" -silent -mc 200 -nc -t 50 -timeout 10 \
+      2>>"$WORK/passive_err.log" > "$WORK/passive_alive.txt" || true
+  else
+    cp "$WORK/passive_cand.txt" "$WORK/passive_alive.txt"
+  fi
+  NPALIVE=$(wc -l < "$WORK/passive_alive.txt" | tr -d ' ')
+  while IFS= read -r u; do detail "    [js] bulundu (pasif)    $u"; done < "$WORK/passive_alive.txt"
+  awk -v mt="$P_MAXTIME" '{print mt "\t" $0}' "$WORK/passive_alive.txt" >> "$WORK/queue.txt"
+  say "$(ts)     -> pasif: $NPRAW arsiv JS URL, $NPCAND yeni (dedup/filtre sonrasi), $NPALIVE indirilecek$([ "$HTTPX" = 1 ] && echo ' (httpx canli)')"
+  if [ "$NPRAW" -eq 0 ] && [ -s "$WORK/passive_err.log" ]; then
+    tail -n 3 "$WORK/passive_err.log" | sed 's/^/        /' | sink
+  fi
+fi
+NQUEUE=$(wc -l < "$WORK/queue.txt" | tr -d ' ')
+
+# --- 2) paralel indir ---
+T0=$SECONDS
+say "$(ts) [*] 2/3 JS dosyalari indiriliyor ($DL_JOBS paralel)..."
+: > "$WORK/dlstat"
+tr '\n' '\0' < "$WORK/queue.txt" | xargs -0 -P "$DL_JOBS" -n 1 bash -c 'dl "$1"' _ &
+watch_progress "$!" "$NQUEUE" "$WORK/dlstat" "indiriliyor:"
+NFILES=$(find "$WORK/js" -type f -name '*.js' | wc -l | tr -d ' ')
+NOK=$(grep -c '^ok$' "$WORK/dlstat" || true)
+NERR=$(grep -c '^hata$' "$WORK/dlstat" || true)
+NATL=$(grep -c '^atla$' "$WORK/dlstat" || true)
+say "$(ts)     -> $NOK indirildi ($NFILES benzersiz icerik), $NERR hata, $NATL atlandi ($((SECONDS - T0))s)"
+
+# --- 3) cikar (islenen JS hemen silinir; KEEP_JS=1 ile saklanir) ---
+T0=$SECONDS
+say "$(ts) [*] 3/3 API yolu / secret cikariliyor..."
+: > "$WORK/arastat"
+find "$WORK/js" -type f -name '*.js' -exec basename {} .js \; \
+  | xargs -P "$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)" -n 1 bash -c 'extract "$1"' _ &
+watch_progress "$!" "$NFILES" "$WORK/arastat" "araniyor:   "
+
+# --- rapor: once SECRET ozeti, sonra domain -> URL -> api yollari ---
+# domain<tab>url<tab>hash listesi (bulgusu olanlar)
+awk -F'\t' '{split($2,a,"/"); print a[3] "\t" $2 "\t" $1}' "$WORK/map.tsv" \
+  | sort -u > "$WORK/index.tsv"
+
+# tum secret'lari URL'siyle topla
+: > "$WORK/secrets.txt"
+while IFS=$'\t' read -r dom url h; do
+  [ -s "$WORK/res/$h.tsv" ] || continue
+  awk -F'\t' -v u="$url" '$1=="secret"{printf "  %-55s  <= %s\n", $2, u}' "$WORK/res/$h.tsv"
+done < "$WORK/index.tsv" | sort -u > "$WORK/secrets.txt"
+
+# bulut URL'lerini (scope disi ama ilginc) URL'siyle topla
+while IFS=$'\t' read -r dom url h; do
+  [ -s "$WORK/res/$h.tsv" ] || continue
+  awk -F'\t' -v u="$url" '$1=="cloud"{printf "  %-55s  <= %s\n", $2, u}' "$WORK/res/$h.tsv"
+done < "$WORK/index.tsv" | sort -u > "$WORK/cloud.txt"
+
+{
+  echo "# bulur — $(date)"
+  echo "# hedef listesi: $INPUT | komut: $(basename "$0") $ARGS"
+  echo
+  echo "## 1) OLASI SECRET / TOKEN  (once bunlara bak; false-positive olabilir, dogrula)"
+  if [ -s "$WORK/secrets.txt" ]; then cat "$WORK/secrets.txt"; else echo "  (bulunamadi)"; fi
+  echo
+  echo "## 2) API YOLLARI / ENDPOINTLER  (domain bazli)"
+  prev=""
+  while IFS=$'\t' read -r dom url h; do
+    [ -s "$WORK/res/$h.tsv" ] || continue
+    # sadece cloud/secret'i olan dosya burada listelenmez (grep -q yok: SIGPIPE+pipefail riski)
+    awk -F'\t' '$1=="api"{f=1} END{exit !f}' "$WORK/res/$h.tsv" || continue
+    if [ "$dom" != "$prev" ]; then printf '\n===== %s =====\n' "$dom"; prev=$dom; fi
+    printf '\n[%s]\n' "$url"
+    awk -F'\t' '$1=="api"{print "  " $2}' "$WORK/res/$h.tsv" | sort -u
+  done < "$WORK/index.tsv"
+  echo
+  echo "## 3) BULUT SERVISLERI  (scope disi ama ilginc: firebase, s3, azure blob, api gateway... erisimi/izni elle kontrol et)"
+  if [ -s "$WORK/cloud.txt" ]; then cat "$WORK/cloud.txt"; else echo "  (bulunamadi)"; fi
+} > "$OUT"
+
+if [ "$KEEP_JS" = 1 ]; then
+  JSDIR="${LOG%.log}_js"
+  mkdir -p "$JSDIR"
+  cp "$WORK"/js/*.js "$WORK/map.tsv" "$JSDIR"/ 2>/dev/null || true
+  say "    [i] JS dosyalari: $JSDIR (hash -> URL: map.tsv)"
+fi
+
+NHIT=$(find "$WORK/res" -type f | wc -l | tr -d ' ')
+NSEC=$(cat "$WORK"/res/*.tsv 2>/dev/null | awk -F'\t' '$1=="secret"{n++} END{print n+0}')
+NAPI=$(cat "$WORK"/res/*.tsv 2>/dev/null | awk -F'\t' '$1=="api"{n++}    END{print n+0}')
+NCLD=$(cat "$WORK"/res/*.tsv 2>/dev/null | awk -F'\t' '$1=="cloud"{n++}  END{print n+0}')
+say "$(ts) [+] Bitti (toplam ${SECONDS}s). $NHIT dosyada: $NSEC olasi secret, $NAPI api yolu, $NCLD bulut URL -> $OUT | log: $LOG"
