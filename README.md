@@ -73,11 +73,11 @@ echo 'export PATH="$PATH:$HOME/go/bin"' >> ~/.zshrc   # bash kullanıyorsan ~/.b
 source ~/.zshrc
 ```
 
-### 2) bulur'i indir
+### 2) bulur'u indir
 
 ```bash
-git clone https://github.com/<kullanici-adi>/<repo-adi>.git
-cd <repo-adi>
+git clone https://github.com/umutguvenxyz/bulur.git
+cd bulur
 chmod +x bulur
 ```
 
