@@ -37,6 +37,50 @@ export LC_ALL=C
 #                     (girdideki host + alt domainleri; goreli yollar hep kalir). 0 = kapat
 #    CLOUD_RE=...     scope disi olsa da TUTULAN bulut host'lari (firebase, s3, azure blob...)
 #                     -> raporda ayri bolum: "3) BULUT SERVISLERI". bos = kapat
+#    STRICT=1         ek gurultu ayiklama. 0 = kapat (sadece NOISE_RE / ham regex):
+#                     endpoint: URL olmayan modul/paket/sablon/i18n/ikon kimlikleri atilir:
+#                       npm paketi (@angular/core, @babel/runtime/x, lodash/fp, pkg/dist/x),
+#                       requirejs eklentisi (text!x), AMD/Dojo, Magento (Magento_Ui/js/x,
+#                       mage/url), SAP UI5 (sap/m/Button, sap.m.Button), Ext JS sinif adi,
+#                       Liferay, Drupal (core/drupal), Moodle (core/x, tool_lp/x), Next/React/
+#                       Vue/Nuxt/Svelte/Ember takma ad ve modulleri (next/router, @/x, ~/x,
+#                       $app/x), moment/dayjs dil paketi (./locale/tr), ikon id, Tailwind
+#                       sinifi, saat dilimi, istemci sablonu (templates/x.html, x.hbs),
+#                       bundler ici yol (/@vite/client, /__webpack_hmr), statik klasor,
+#                       parametre parcasi (/folderId/), tarih formati, base64 blob.
+#                       ASLA atilmaz: ?/=/& iceren, .php/.json/.aspx/.axd.. ile biten,
+#                       api/rest/rpc/ajax/graphql/vN/oauth/auth/login/admin/upload/download/
+#                       export/import/internal/debug/swagger/actuator segmentli degerler;
+#                       mutlak URL'ler (scope kurali karar verir). /@fs/ bilerek kalir.
+#                     secret: yer tutucu / URL / sablon / non-ASCII / harfsiz degerler ve kod
+#                       tanimlayicisi gibi gorunenler (ArrowDown, CONST_ADI, btn-primary-large,
+#                       item-12, "+this.x+" kod parcasi, "********", YOUR_API_KEY) hic
+#                       gosterilmez. STRICT=0'da bunlar uygulanmaz, seviye tablosu yine gecerli.
+#    MODULE_NS_RE=... STRICT=1 iken modul sayilan kutuphane ad alanlari (regex, ilk parca(lar);
+#                     sadece bastaki / OLMAYAN degerlere). "" = kapat;
+#                     "+" ile baslarsa listeye eklenir: MODULE_NS_RE='+benim_ns|diger_ns'
+#    SECRET_ROOTS=... secret ADI sayilan isim kokleri (| ile ayrilmis kelimeler; varsayilan:
+#                     key secret token cred(s) credential(s) pass passwd password pwd auth
+#                     bearer sig signature salt hmac private session sas jwt cert apikey
+#                     authorization). "+" ile baslarsa eklenir: SECRET_ROOTS='+nonce|otp'
+#                     "" = hic kok yok (sadece guclu degerler, hepsi supheli)
+#    SECRET_NAME_DENY=... isimde bu parcalar varsa secret adi SAYILMAZ (keyCode, tokenType,
+#                     authUrl, sessionId; varsayilan: keycode keyboard keyname storage mode type
+#                     label placeholder url uri endpoint path field input header name id).
+#                     "+" ile eklenir, "" = ret listesi kapali
+#
+#  Secret seviyeleri (rapor bolum 1, bu sirayla):
+#    [yuksek]  bilinen format: AKIA/ASIA, AIza, ghp_, xox*, sk_live/pk_live, JWT, PEM
+#    [orta]    secret adi + GUCLU deger      clientSecret: "Qw7Er9Ty2Ui4Op6As8Df"
+#    [supheli] secret adi + ZAYIF deger      password: "Sakarya54"
+#              ya da siradan ad + GUCLU deger foo: "Zk3k9Lm2Pq8Rt5Vw1Xy4aaQ"
+#    (siradan ad + zayif deger gosterilmez). Isim listesi YOK: her tirnakli atama adaydir,
+#    isim camelCase/-/_/. ile parcalanip SECRET_ROOTS / SECRET_NAME_DENY ile degerlendirilir.
+#    GUCLU = >= 16 karakter + entropi >= 3.5 + >= 2 karakter sinifi, ya da 32/40/64 hex,
+#    ya da >= 32 base64/base64url. UUID guclu sayilmaz. Ayni deger tek satir (en yuksek seviye).
+#
+#  Rapor: ayni JS'in URL varyantlari (?v=.., :443, ayni icerik/hash) TEK blokta
+#         gosterilir; diger URL'ler -l log dosyasinda "[rapor] ayni icerik" satirinda.
 #
 #  Ornekler:
 #    bulur domains.txt                     # normal tarama
@@ -97,7 +141,13 @@ BEAUTIFY="${BEAUTIFY:-1}"
 BEAUTIFY_MAX="${BEAUTIFY_MAX:-3000000}"   # bu boyuttan (byte) buyuk JS beautify edilmez (python js-beautify ~2sn/MB)
 UA="${UA:-Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36}"
 DEF_VENDOR_RE='jquery|bootstrap|gtag|gtm\.js|analytics|polyfill|react|vue\.min|angular|modernizr|lodash|moment|hotjar|recaptcha|fbevents|datatables|kendo|tinymce|ckeditor|codemirror|xlsx|filesaver|jstree|select2|swiper|slick|owl\.carousel|chart(\.min|js)|highcharts|fullcalendar|pdfmake|mathjax|popper|tippy|flatpickr|dropzone|font-?awesome|three\.min|d3\.min|sweetalert|toastr|moment-timezone'
+# tam dosya adina CAPALI kutuphaneler (user.js / pdf.js / dojo.js gibi uygulama kodu
+# olabilecek genel adlar bilerek YOK: dojo build katmani / ozel pdf.js uygulama kodu tasiyabilir)
+DEF_VENDOR_RE="$DEF_VENDOR_RE"'|^pdf\.worker(\.min)?\.m?js$|^ext-all[a-z-]*(\.min)?\.js$|^chart(\.bundle|\.umd)?(\.min)?\.js$|^(mustache|tether|require|requirejs|prism|jwplayer)(\.min)?\.js$|^videojs[a-z0-9.-]*\.js$|^video\.min\.js$|\.pkgd(\.min)?\.js$|^vendors?(\.min)?\.js$'
 VENDOR_RE="${VENDOR_RE:-$DEF_VENDOR_RE}"
+# Moodle birlestirici yukleyicileri (/lib/requirejs.php/<rev>/Chart.js ...): dosya adi ne olursa
+# olsun TUM AMD paketi doner (uygulama kodu dahil) -> vendor filtresi bunlara uygulanmaz
+COMBO_RE='/(requirejs|javascript|yui_combo)\.php/'
 # 3rd-party CDN / tracker hostlari (zaten scope disi)
 HOST_RE='^https?://([^/]*\.)?(googletagmanager|google-analytics|doubleclick|googlesyndication|gstatic|facebook\.net|hotjar|clarity\.ms|cdnjs\.cloudflare|jsdelivr|unpkg|cloudflareinsights)\.'
 # Sadece API yollari + secret/token cikarilir. Satirin tamami degil, degerin KENDISI alinir.
@@ -112,13 +162,31 @@ JQ='["'"'"'`]'                        # acilis/kapanis: " ' `
 JC='[A-Za-z0-9_~.%/?=&+:@!$#{}-]'     # string icinde izinli karakter (bosluk, , ; ( ) yok -> kod parcasi yakalanmaz)
 JR='[A-Za-z0-9_${}-]'                 # goreli yolun ilk karakteri (${ ile baslayan template literal dahil)
 # NOT: BSD grep RE_DUP_MAX=255 -> {n,m} sinirlari 255'i asmamali (250 = guvenli)
-OLD_API_RE='/api(/[A-Za-z0-9._~%?=&+-]+)+|/graphql[A-Za-z0-9._~%/?=&+-]*|/rest/[A-Za-z0-9._~%?=&+-]+|/v[0-9]+/[A-Za-z0-9._~%?=&+-]+|/[A-Za-z0-9._~%/-]+\.(json|php|aspx?|ashx|jsp|do|action|cgi)([?][A-Za-z0-9._~%=&+-]*)?'
-DEF_API_RE="${JQ}(https?://${JC}{3,250}|/${JC}{1,250}|\.\.?/${JC}{1,250}|${JR}[A-Za-z0-9_.\${}-]*/${JC}{1,250}|[A-Za-z0-9_-]+\.(json|php|aspx?|ashx|jsp|do|action|cgi)([?]${JC}{0,200})?)${JQ}|${OLD_API_RE}"
+OLD_API_RE='/api(/[A-Za-z0-9._~%?=&+-]+)+|/graphql[A-Za-z0-9._~%/?=&+-]*|/rest/[A-Za-z0-9._~%?=&+-]+|/v[0-9]+/[A-Za-z0-9._~%?=&+-]+|/[A-Za-z0-9._~%/-]+\.(json|php|aspx?|ashx|asmx|axd|svc|jsp|do|action|cgi)([?][A-Za-z0-9._~%=&+-]*)?'
+DEF_API_RE="${JQ}(https?://${JC}{3,250}|/${JC}{1,250}|\.\.?/${JC}{1,250}|${JR}[A-Za-z0-9_.\${}-]*/${JC}{1,250}|[A-Za-z0-9_-]+\.(json|php|aspx?|ashx|asmx|axd|svc|jsp|do|action|cgi)([?]${JC}{0,200})?)${JQ}|${OLD_API_RE}"
 API_RE="${API_RE:-$DEF_API_RE}"
 # Atilacak gurultu (genis yakalama oldugu icin AGRESIF): 3rd-party, xml namespace,
 # statik dosyalar, MIME tipleri, tarih formatlari, webpack/modul yollari, anlamsiz kisa degerler
-DEF_NOISE_RE='googletagmanager|google-analytics|doubleclick|googlesyndication|gstatic|facebook\.(net|com)|hotjar|clarity\.ms|cdnjs|jsdelivr|unpkg|cloudflareinsights|w3\.org|schema\.org|example\.(com|org|net)|sizzlejs|jquery|mozilla\.org|git(hub|lab)\.com|npmjs|purl\.org|xmlns|/TR/|fonts\.googleapis|youtube\.com|youtu\.be|twitter\.com|linkedin\.com|instagram\.com|reactjs\.org|react\.dev|vuejs\.org|angular\.io|stackoverflow\.com|wikipedia\.org|creativecommons\.org|apache\.org|opensource\.org|getbootstrap|fontawesome|sentry\.io|momentjs|lodash\.com|polyfill\.io|node_modules|webpack|\.(png|jpe?g|gif|svg|css|s[ac]ss|less|woff2?|ttf|eot|otf|ico|map|m?jsx?|tsx?|vue|webp|avif|bmp|mp[34]|webm|ogg|wav)([?#]|$)|^(text|application|image|audio|video|font|multipart|model|message)/[a-z0-9.+-]+$|^(d{1,4}|m{1,4}|y{2,4}|h{1,2})[/.-]|^[0-9./:+-]+$|^/+$|^\.\.?/[a-z0-9_-]*$|^.{1,2}$|^[a-z]/[a-z]+$|^[a-z]+/[a-z]$|^(and|for)/(or|in)$|^https?/[0-9.]+$|^sha-?[0-9]+/[0-9]+$|githubusercontent\.com|webkit\.org|chromium\.org|crbug\.com|bugzilla\.|^(core-js|babel-runtime|regenerator-runtime|react-dom|rxjs|tslib|readable-stream)/'
+DEF_NOISE_RE='googletagmanager|google-analytics|doubleclick|googlesyndication|gstatic|facebook\.(net|com)|hotjar|clarity\.ms|cdnjs|jsdelivr|unpkg|cloudflareinsights|w3\.org|schema\.org|example\.(com|org|net)|sizzlejs|jquery|mozilla\.org|git(hub|lab)\.com|npmjs|purl\.org|xmlns|ns\.adobe\.com|/TR/|fonts\.googleapis|youtube\.com|youtu\.be|twitter\.com|linkedin\.com|instagram\.com|reactjs\.org|react\.dev|vuejs\.org|angular\.io|stackoverflow\.com|wikipedia\.org|creativecommons\.org|apache\.org|opensource\.org|getbootstrap|fontawesome|sentry\.io|momentjs|lodash\.com|polyfill\.io|node_modules|webpack|\.(png|jpe?g|gif|svg|css|s[ac]ss|less|woff2?|ttf|eot|otf|ico|map|m?jsx?|tsx?|vue|webp|avif|bmp|mp[34]|webm|ogg|wav|glb|gltf)([?#]|$)|^(text|application|image|audio|video|font|multipart|model|message)/(x-[a-z0-9.+-]+|vnd\.[a-z0-9.+-]+|[a-z0-9-]+[.+][a-z0-9.+-]+|json|xml|html|xhtml|plain|css|csv|javascript|ecmascript|vbscript|xsl|xslt|pdf|zip|gzip|octet-stream|png|jpe?g|pjpeg|gif|webp|svg|bmp|tiff?|avif|heic|heif|ico|mp4|mpeg|ogg|webm|wav|mp3|aac|flac|opus|calendar|markdown|rtf|msword|woff2?|ttf|otf|sfnt|form-data|mixed|alternative|related|rfc822|wasm|richtext|tab-separated-values|vtt|event-stream|quicktime|3gpp2?|gltf-binary|template|babel|typescript|jsx|plain-text)$|^(d{1,4}|m{1,4}|y{2,4}|h{1,2})[/.-]|^[0-9./:+-]+$|^/+$|^\.\.?/[a-z0-9_-]*$|^.{1,2}$|^[a-z]/[a-z]+$|^[a-z]+/[a-z]$|^(and|for)/(or|in)$|^https?/[0-9.]+$|^sha-?[0-9]+/[0-9]+$|githubusercontent\.com|webkit\.org|chromium\.org|crbug\.com|bugzilla\.|^(core-js|babel-runtime|regenerator-runtime|react-dom|rxjs|tslib|readable-stream)/'
 NOISE_RE="${NOISE_RE:-$DEF_NOISE_RE}"
+# STRICT=1: bilinen JS kutuphane / framework MODUL ad alanlari. Goreli (bastaki / olmayan)
+# deger bu koklerden biriyle + "/" ile basliyorsa modul kimligidir, endpoint degil -> atilir.
+# (bastaki / olan yollara, ?/=/& iceren ya da .php/.json.. ile biten degerlere ve api/auth/
+#  admin/upload/v1.. segmentli degerlere HIC uygulanmaz). Sadece kutuphane adlari; api, user,
+#  admin, app, service gibi genel kelimeler BILEREK yok. MODULE_NS_RE="" ile kapatilir,
+#  MODULE_NS_RE='+benim_ns' ile genisletilir (ERE, buyuk/kucuk harf duyarli).
+#  AMD / RequireJS / Dojo / metafizzy paketleri
+DEF_MODULE_NS_RE='dojo|dijit|dojox|dgrid|dstore|xstyle|put-selector|requirejs|require-css|durandal|pdfjs-dist|isotope(-layout)?|outlayer|masonry(-layout)?|packery|flickity|fizzy-ui-utils|desandro-[a-z-]+|ev-emitter|eventie|eventEmitter|get-size|get-style-property|matches-selector|doc-ready|imagesloaded'
+#  Magento 2 (Vendor_Module/js/.. ayrica sekil kuraliyla), SAP UI5 (sap/m/Button; sap/opu, sap/bc gibi
+#  gercek ICF/OData yollari HARIC), Ext JS, Liferay
+DEF_MODULE_NS_RE+='|mage|Magento_[A-Za-z0-9]+|knockoutjs|varien|fotorama|sap/(m|f|ui|ushell|fe|tnt|uxap|suite|viz|makit|me|ndc|ovp|collaboration|chart|gantt|landvisz|rules|zen|apf|uiext|esh|insight|cux|feedback|webanalytics|base|cards|fileviewer)|Ext/(app|data|form|grid|tree|window|panel|button|layout|util|view|toolbar|tab|menu|chart|field|picker|container|dom|draw|event|fx|list|selection|slider|state|tip|ux)|ext/(packages|classic|modern|src|build)|frontend-js-[a-z0-9-]+|frontend-taglib[a-z0-9-]*|liferay-[a-z0-9-]+|metal-[a-z0-9-]+|clay-[a-z0-9-]+'
+#  React / Next / Vue / Nuxt / Svelte / Angular / Ember / Backbone / Knockout / Polymer / Lit
+DEF_MODULE_NS_RE+='|react|react-dom|react-[a-z0-9-]+|preact|prop-types|next/(router|link|head|image|script|dynamic|navigation|font|dist|server|app|document|config|amp|error|legacy|compat|og|headers|cache|types|constants)|vue|vue-[a-z0-9-]+|vuex|pinia|nuxt|vuetify|quasar|element-ui|element-plus|ant-design-vue|bootstrap-vue|svelte|angular|angular-[a-z0-9-]+|ngx-[a-z0-9-]+|ng2-[a-z0-9-]+|primeng|ember|ember-[a-z0-9-]+|backbone|backbone\.[a-z]+|marionette|underscore|knockout|knockout-[a-z0-9-]+|polymer|iron-[a-z0-9-]+|paper-[a-z0-9-]+|neon-[a-z0-9-]+|lit-html|lit-element'
+#  yardimci / polyfill / tarih-dil (locale) / ikon / editor / grafik / harita kutuphaneleri
+DEF_MODULE_NS_RE+='|core-js|regenerator-runtime|tslib|lodash|lodash-es|lodash\.[a-z]+|ramda|immer|axios|classnames|whatwg-fetch|es6-promise|es6-collections|object-assign|query-string|path-to-regexp|moment|moment-timezone|dayjs|date-fns|luxon|numeral|flatpickr|select2|i18next(-[a-z0-9-]+)?|intl-[a-z0-9-]+|cldr|cldr-data|globalize|fa/(solid|regular|brands|light|duotone|thin|sharp)|fa-(solid|regular|brands|light|duotone|thin|sharp)|mdi|material-icons|material-symbols|material-design-icons|bootstrap-icons|heroicons|feather-icons|ionicons|lucide|lucide-[a-z]+|octicons|simple-icons|tabler-icons|remixicon|boxicons|line-awesome|flag-icons?|codemirror|ace/(mode|theme|ext|keybinding|snippets|worker|lib)|vs/(editor|base|platform|language|basic-languages)|monaco-editor|tinymce|ckeditor5?|highlight\.js|prismjs|echarts|zrender|chart\.js|d3|d3-[a-z-]+|leaflet|ol|mapbox-gl|three/(src|examples|addons|build)|jszip|quill|summernote|sortablejs|swiper|bootstrap|tippy\.js|datatables\.net(-[a-z0-9-]+)?|handlebars|mustache|dompurify|marked|katex|mathjax|firebase/(app|analytics|firestore|database|storage|messaging|functions|performance|remote-config|app-check|installations|compat)|workbox-[a-z-]+|yui|kendo|zone\.js|es-errors|es-object-atoms|es-define-property|es-set-tostringtag|es-abstract|es-shim-unscopables|es-to-primitive|call-bind|call-bind-apply-helpers|call-bound|math-intrinsics|has-symbols|has-tostringtag|has-proto|dunder-proto|get-intrinsic|get-proto|gopd|hasown|side-channel(-[a-z]+)?|function-bind|define-data-property|set-function-length|object-inspect'
+MODULE_NS_RE="${MODULE_NS_RE-$DEF_MODULE_NS_RE}"
+# "+" ile baslarsa varsayilana EKLENIR: MODULE_NS_RE='+benim_ns|diger_ns'
+case $MODULE_NS_RE in +*) MODULE_NS_RE="$DEF_MODULE_NS_RE|${MODULE_NS_RE#+}" ;; esac
 # Bulut / PaaS host'lari: scope disinda olsa bile ilginc (acik bucket, firebase db, api gateway...)
 # host'un SONUNA uyar (orn bucket.s3.eu-west-1.amazonaws.com, proje.firebaseio.com)
 DEF_CLOUD_RE='(^|\.)(firebaseio\.com|firebasedatabase\.app|firebaseapp\.com|firebasestorage\.app|firebasestorage\.googleapis\.com|web\.app|appspot\.com|amazonaws\.com|cloudfront\.net|awsapps\.com|amplifyapp\.com|on\.aws|storage\.googleapis\.com|run\.app|cloudfunctions\.net|blob\.core\.windows\.net|file\.core\.windows\.net|azurewebsites\.net|azurestaticapps\.net|azure-api\.net|azureedge\.net|azurefd\.net|cloudapp\.azure\.com|database\.windows\.net|digitaloceanspaces\.com|ondigitalocean\.app|herokuapp\.com|onrender\.com|fly\.dev|supabase\.co|vercel\.app|netlify\.app|pages\.dev|workers\.dev|r2\.dev|r2\.cloudflarestorage\.com|backblazeb2\.com|wasabisys\.com|oraclecloud\.com|aliyuncs\.com|myqcloud\.com|algolia\.net|algolianet\.com|mongodb\.net|elastic-cloud\.com|cloud\.es\.io|ngrok\.io|ngrok-free\.app)$'
@@ -126,8 +194,28 @@ CLOUD_RE="${CLOUD_RE-$DEF_CLOUD_RE}"
 # 2a) Bilinen formatli anahtarlar (AWS, Google, GitHub, Slack, Stripe, JWT, PEM)
 DEF_SECRET_RE='AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|gh[pousr]_[0-9A-Za-z]{36}|xox[baprs]-[0-9A-Za-z-]{10,48}|sk_live_[0-9A-Za-z]{16,}|pk_live_[0-9A-Za-z]{16,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{6,}|-----BEGIN [A-Z ]*PRIVATE KEY-----'
 SECRET_RE="${SECRET_RE:-$DEF_SECRET_RE}"
-# 2b) key/token/secret = "deger" seklindeki atamalar
-DEF_SECRET_ASSIGN_RE='(api[_-]?key|apikey|client[_-]?secret|secret[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|authorization|password|passwd)[^A-Za-z0-9]{1,4}[A-Za-z0-9_+./=-]{8,80}'
+# 2b) isim = "deger" seklindeki TUM atamalar (isim listesi YOK -> x-client-credential, sasToken,
+#     signingSecret gibi her yeni ad da yakalanir). Deger TIRNAKLI bir literal olmali
+#     (password = function / apiKey: GOOGLE_MAPS_API_KEY / password ? x : y gibi kodlar eslesmez)
+#     ayiraclar:  key: "v"  key = "v"  "key":"v"  key === "v"  ("Authorization", "Bearer v")
+#     JSON icindeki kacisli tirnak (\"key\":\"v\") da yakalanir. grep sadece aday toplar
+#     (deger >= 6 karakter); isim + deger degerlendirmesi ve seviye secret_check() icinde.
+# isim: obj.alt_ad, x-client-credential, $sifre ... (en fazla 80 karakter: grep'te sinirsiz +,
+# secret_check ismin SON 80 karakterini alir = {1,80} ile ayni sonuc; BSD grep'te {1,80} ~4 kat yavas)
+SQ_NAME='[A-Za-z0-9_$.-]+'
+SQ_VAL='[^"'"'"'`[:space:]\\]'          # tirnak / bosluk / ters bolu disinda her sey
+DEF_SECRET_ASSIGN_RE="${SQ_NAME}\\\\?${JQ}?[[:space:]]*(:|=>|={1,3}|,)[[:space:]]*\\\\?${JQ}((bearer|basic|token)[[:space:]]+)?${SQ_VAL}{6,200}\\\\?${JQ}"
+# isim KOKLERI: isim camelCase / - / _ / . sinirlarindan parcalanir, kucultulur; bir parca
+# (ya da yan yana iki parcanin birlesimi: api+key -> apikey) bu listedeyse isim "secret adi" sayilir.
+# RET listesi: parcalarda bunlardan biri varsa (keyCode -> key+code -> keycode, tokenType,
+# authUrl, sessionId) isim secret adi SAYILMAZ (bulgu silinmez, seviyesi duser).
+# kelime listesi, | ile ayrilmis, kucuk harf. "+" ile baslarsa varsayilana eklenir; "" = bos liste
+DEF_SECRET_ROOTS='key|secret|token|cred|creds|credential|credentials|pass|passwd|password|pwd|auth|bearer|sig|signature|salt|hmac|private|session|sas|jwt|cert|apikey|authorization'
+DEF_SECRET_NAME_DENY='keycode|keyboard|keyname|storage|mode|type|label|placeholder|url|uri|endpoint|path|field|input|header|name|id'
+SECRET_ROOTS="${SECRET_ROOTS-$DEF_SECRET_ROOTS}"
+case $SECRET_ROOTS in +*) SECRET_ROOTS="$DEF_SECRET_ROOTS|${SECRET_ROOTS#+}" ;; esac
+SECRET_NAME_DENY="${SECRET_NAME_DENY-$DEF_SECRET_NAME_DENY}"
+case $SECRET_NAME_DENY in +*) SECRET_NAME_DENY="$DEF_SECRET_NAME_DENY|${SECRET_NAME_DENY#+}" ;; esac
 SECRET_ASSIGN_RE="${SECRET_ASSIGN_RE:-$DEF_SECRET_ASSIGN_RE}"
 
 # --- gerekli araclar ---
@@ -243,6 +331,314 @@ scope_filter() {
     }'
 }
 
+# --- STRICT=1 ek ayiklama: endpoint degerleri (NOISE_RE sonrasi, satir basi bir deger) ---
+# amac: URL olmayan JS modul id / paket yolu / sablon / i18n / ikon id / statik klasor /
+# parametre parcasi gibi yapisal copleri atmak. Cogu kural deger SEKLINE bakar (scoped paket
+# @x/y, requirejs eklentisi x!, Vendor_Module/js, paket@1.2.3/, dist|esm|umd, Ext.data.Store);
+# kacinilmaz kutuphane adlari tek yerde: MODULE_NS_RE. Goreli degerlere sert, mutlak yollara
+# (/..) cok temkinli davranir: mutlak yol sadece framework ici ise (/@vite/client) atilir.
+# GUVENLIK: ?/=/& iceren, sunucu uzantili (.php .aspx .json ..) ya da api/rest/rpc/ajax/graphql/
+# vN/oauth/auth/login/admin/upload/download/export/import/internal/debug/swagger/actuator
+# segmentli (/, _ ve - ile ayrilmis parca) degerler yapisal kurallarla ASLA atilmaz.
+# Tek awk cagrisi = tek JS dosyasinin degerleri: once hepsi okunur (dosya Moodle/Drupal
+# AMD paketi mi? -> "core/x" gibi genel kelimeli kokler SADECE o zaman atilir), sonra suzulur.
+ep_filter() {
+  if [ "${STRICT:-1}" != 1 ]; then cat; return 0; fi
+  awk '
+    BEGIN {
+      ns = ENVIRON["MODULE_NS_RE"]; if (ns != "") ns = "^(" ns ")(/|$)"
+      # Moodle frankenstyle eklenti tipleri: tool_lp/x, mod_assign/x, theme_boost/x, core_message/x
+      mt = "^(core|mod|block|tool|theme|local|qtype|qbehaviour|qformat|qbank|gradingform|gradereport|gradeexport|gradeimport|assignsubmission|assignfeedback|atto|tiny|enrol|availability|quizaccess|customfield|paygw|profilefield|contenttype|h5plib|ltiservice|ltisource|logstore|cachestore|dataformat|fileconverter|mlbackend|booktool|datafield|workshopform|workshopallocation|workshopeval|forumreport|scormreport|coursereport|aiprovider|aiplacement|smsgateway|bbbext)_[a-z0-9_]+/[A-Za-z0-9_.-]"
+      # genel kelimeli tipler (message_x/, report_x/, media_x/ ..) ve core/x: sadece Moodle/Drupal baglaminda
+      mg = "^((message|report|media|format|filter|editor|quiz|search|repository|portfolio|plagiarism|antivirus|communication|webservice)_[a-z0-9_]+|core)/[A-Za-z0-9_.-]"
+      mc = "^core/(templates|str|notification|modal_factory|modal_events|pending|log|url|config|yui|first|fragment|custom_interaction_events|loadingicon|toast|localstorage|key_codes|paged_content_factory|form-autocomplete|once|drupal|drupalSettings)$"
+      dr = "^[a-z0-9_]+/drupal(\\.[A-Za-z0-9._-]+|Settings)?$"
+    }
+    {
+      L[++N] = $0; x = $0; sub(/^(\.\.?\/)+/, "", x); if (!ctx && (x ~ mt || x ~ mc || x ~ dr)) ctx = 1
+      # kucuk harfle baslayan, uzantisiz, parametresiz ./x/y ../x/y degerleri (CommonJS/webpack require yolu)
+      if ($0 ~ /^\.\.?\/[a-z][A-Za-z0-9_.-]*(\/[A-Za-z0-9_.\/-]*)?[A-Za-z0-9]$/ && !(x in DR)) { DR[x] = 1; ndr++ }
+    }
+    END {
+     for (i = 1; i <= N; i++) {
+      v = L[i]
+      # 1) sadece template parcalarindan ibaret: ${t}/${e}, {prefix}/{entityName}
+      t = v; gsub(/\$?\{[^}]*\}/, "", t)
+      if (t !~ /[A-Za-z0-9][A-Za-z0-9]/) continue
+      # 2) base64 / font blobu (pdf.js gomulu font vb.; arada bosluk olabilir)
+      if (v ~ /^[A-Za-z0-9+\/= ]+$/ && length(v) >= 40 && v !~ /^\//) continue
+      # 3) etiket / cumle parcasi: "Firma/Marka:", "/4.0/deed." (yol nokta/iki nokta ile bitmez)
+      if (v !~ /[?=]/ && v ~ /[.:]$/) continue
+      # 4) tarih formati: n/j/Y, d/m/Y/H
+      if (v ~ /^[A-Za-z](\/[A-Za-z])+$/) continue
+      # mutlak URL (http://, https://, //host): yapisal kurallar uygulanmaz, scope/bulut mantigi karar verir
+      if (v ~ /^([A-Za-z][A-Za-z0-9+.-]*:)?\/\//) { print v; continue }
+      # --- buradan sonrasi asla atilmaz: query/parametre, sunucu tarafi uzanti, hassas segment ---
+      p = v; sub(/[?#].*$/, "", p)
+      if (v ~ /[?&=]/ || p ~ /\.(php[0-9]?|aspx?|ashx|asmx|axd|svc|jsp|jspx|do|action|cgi|pl|py|rb|cfm|json|xml|jnlp|graphql|gql|txt|csv|swf)$/) { print v; continue }
+      s = "/" tolower(p) "/"; gsub(/[_-]/, "/", s)
+      if (s ~ /\/(api|rest|rpc|ajax|graphql|v[0-9]+|oauth2?|auth|login|admin|upload|download|export|import|internal|debug|swagger|actuator)\//) { print v; continue }
+      # 5) bundler / dev-server ici mutlak yollar (gercek uygulama rotasi degil). /@fs/ BILEREK
+      #    yok: uretim JS icinde gorunmesi acik Vite dev sunucusu (dosya okuma) isaretidir
+      if (p ~ /^\/(@vite\/|@vite-plugin-|@react-refresh|@id\/|__vite_ping|sockjs-node(\/|$)|_next\/webpack-hmr|__nextjs_|__nuxt_vite_node__|__parcel|__webpack_)/) continue
+      # 6) modul belirteci semasi (URL degil): virtual:x, node:fs, npm:pkg
+      if (p ~ /^(virtual|node|npm|jsr|bun|deno):/) continue
+      # 7) SvelteKit takma adlari: $app/navigation, $lib/x, $env/static/public
+      if (p ~ /^\$(app|lib|env|service-worker)(\/|$)/) continue
+      # q: bastaki ./ ../ atilmis hali (webpack baglam anahtari ./locale/tr, ./components/X)
+      q = p; dot = (q ~ /^\.\.?\//); sub(/^(\.\.?\/)+/, "", q)
+      rel = (p !~ /^(\/|\.|\$|\{|[A-Za-z][A-Za-z0-9+.-]*:)/)
+      if (rel || dot) {
+        # 8) requirejs eklenti idsi: text!x.html, css!x, i18n!nls/x, domReady!
+        if (q ~ /^[A-Za-z][A-Za-z0-9_.-]*!/) continue
+        # 9) kaynak takma adi (Vue/Nuxt/Vite): @/components/X, ~/plugins/x
+        if (q ~ /^[@~]\//) continue
+        # 10) npm scoped paket: @angular/core, @babel/runtime/helpers/x, @mui/material/Button
+        if (q ~ /^@[a-z0-9][a-z0-9._-]*\/[A-Za-z0-9]/) continue
+        # 11) surumlu paket yolu: react-dom@18.2.0/umd/x, frontend-js-web@5.0.0/liferay/x
+        if (q ~ /^[A-Za-z0-9._-]+@[0-9]+\.[0-9]+[^\/]*\//) continue
+        # 12) bilinen kutuphane ad alani (MODULE_NS_RE): dojo/x, sap/m/Button, next/router, moment/locale/tr ...
+        if (ns != "" && index(q, "/") && q ~ ns) continue
+        # 13) Moodle AMD modul / mustache sablon adi (frankenstyle): tool_lp/x, mod_assign/x;
+        #     core/x ve message_x/, report_x/ gibi genel kelimeli olanlar sadece Moodle/Drupal dosyasinda
+        if (q ~ mt || (ctx && q ~ mg)) continue
+        # 14) Magento Vendor_Module/js|template|web/..: Magento_Ui/js/x, Amasty_Base/js/x
+        if (q ~ /^[A-Z][A-Za-z0-9]*_[A-Z][A-Za-z0-9]*\/(js|template|templates|web|view|css|images|fonts|i18n)(\/|$)/) continue
+        # 15) paket ici derleme klasoru: pkg/dist/x, pkg/esm/x, x/umd/y, node_modules, bower_components
+        if (q ~ /(^|\/)(node_modules|bower_components|jspm_packages|dist|esm|cjs|umd|fesm[0-9]*|bundles)(\/|$)/) continue
+        # 16) Drupal kutuphane adi: core/drupal, system/drupal.system, views/views.ajax
+        if (q ~ dr || q ~ /^[a-z0-9_]+\/[a-z0-9_]+\.(ajax|drupal)$/) continue
+        # 17) dil paketi: ./locale/tr, locales/en-US, nls/tr, i18n/zh_CN (son parca 2 harfli dil kodu)
+        if (q ~ /(^|\/)(locales?|nls|l10n|i18n)\/[a-z][a-z]([-_][A-Za-z0-9][A-Za-z0-9]([A-Za-z0-9][A-Za-z0-9]?)?)?$/) continue
+        # 18) Ember resolver modulu: app/initializers/x, app/serializers/x, app/config/environment
+        if (q ~ /^[a-z0-9-]+\/(initializers|instance-initializers|serializers|transforms)\// || q ~ /^[a-z0-9-]+\/config\/environment$/) continue
+        # 19) istemci sablonu: templates/Button.html, partials/x.html, x.hbs, x.mustache, x.ejs ...
+        if (q ~ /(^|\/)(templates?|partials?)\/[^\/]+\.html?$/ || q ~ /\.(hbs|handlebars|mustache|ejs|pug|jade|njk|tmpl|jst|dust)$/) continue
+        # 20) Moodle pix / ikon idsi: i/loading_small, t/switch_plus, e/bold. Tek harfli ilk parca
+        #     Moodle/Drupal dosyasinda hep; baska dosyada sadece i/ t/ e/ + snake_case ad
+        #     (p/urun-adi, u/kullanici, s/abc123 gibi kisa linkler KALIR)
+        if (q ~ /^[a-z]\/[A-Za-z][A-Za-z0-9_-]*$/ && (ctx || q ~ /^[ite]\/[a-z0-9]+_[a-z0-9_]+$/)) continue
+        # 21) sadece ./ ../ ile gelen kaynak agaci yolu (webpack modul yolu): ./src/app/x,
+        #     ./pages/index, ../components/Footer (bastaki ./ olmadan ayni kelimeler KALIR)
+        if (dot && q ~ /^(src|app|components?|containers|pages|views|layouts?|hooks|stores?|plugins|mixins|directives|composables|utils|helpers|shared|features|modules|assets|styles|theme|icons|locales?|i18n|environments?)\//) continue
+      }
+      # 22) ayni dosyada >= 3 farkli ./x/y require yolu varsa (paketlenmis modul agaci):
+      #     kucuk harfle baslayan ./compile/util, ../common/helpers .. atilir. ASP.NET tarzi
+      #     ../Home/GetList (buyuk harf) ve tek tuk ./x/y degerleri KALIR
+      if (dot && ndr >= 3 && v ~ /^\.\.?\/[a-z][A-Za-z0-9_.-]*(\/[A-Za-z0-9_.\/-]*)?[A-Za-z0-9]$/) continue
+      # 22b) Tailwind CSS sinifi (opaklik / kesir): bg-black/50, tw-border-blue-600/50, w-1/2
+      if (p ~ /^-?(tw-)?(bg|text|border|ring|shadow|from|via|to|fill|stroke|divide|outline|placeholder|decoration|accent|caret|ring-offset)-[a-z0-9-]+\/[0-9]+$/ || p ~ /^-?(tw-)?(w|h|basis|inset|inset-[xy]|top|left|right|bottom|translate-[xy]|m[trblxy]?|p[trblxy]?)-[0-9]+\/[0-9]+$/) continue
+      # 22c) IANA saat dilimi: Europe/Istanbul, America/Argentina/Buenos_Aires, Etc/GMT+3
+      if (p ~ /^(Africa|America|Antarctica|Arctic|Asia|Atlantic|Australia|Europe|Indian|Pacific|Etc)\/[A-Z][A-Za-z0-9_+-]+(\/[A-Z][A-Za-z_-]+)?$/) continue
+      # 22d) SVG data: URI parcasi: /%3E%3C/svg%3E
+      if (p ~ /%3[CcEe]/ && tolower(p) ~ /svg/) continue
+      # 22e) noktali sinif adi (slash yok): Ext.data.Store, sap.m.Button, MyApp.view.Main, Liferay.Util
+      #     (ilk ya da son parca buyuk harfle baslar; son parca dosya uzantisi gibiyse kalir: Rapor.pdf)
+      if (p !~ /\// && p ~ /^[A-Za-z_$][A-Za-z0-9_$]*(\.[A-Za-z_$][A-Za-z0-9_$]*)+$/) {
+        n = split(p, a, "."); if ((a[1] ~ /^[A-Z]/ || a[n] ~ /^[A-Z]/) && a[n] !~ /^[a-z0-9][a-z0-9]?[a-z0-9]?[a-z0-9]?[a-z0-9]?$/) continue
+      }
+      # 23) statik / gorsel KLASORU (uzantisiz): img/ css/ fonts/ pix/ .. her zaman; images/ icons/
+      #     image/ font/ styles/ .. sadece klasor gibi kullanildiysa (/Content/images/a/b/, ./images/,
+      #     /img/treeicons/c). image/delete, images/${id}, font/list, captcha/image KALIR
+      if (p !~ /\.[A-Za-z0-9]+$/ && tolower(p) ~ /(^|\/)(img|imgs|css|stylesheets|fonts|pix|cmaps|emoji|gfx)\//) continue
+      if (p !~ /\.[A-Za-z0-9]+$/ && p !~ /[{:]/ && match(tolower(p), /(^|\/)(images?|icons?|font|styles?|sprites?|thumbs?|thumbnails?)\//)) {
+        r = substr(p, RSTART + RLENGTH); if (p ~ /\/$/ || r ~ /\// || length(r) <= 2) continue
+      }
+      if (!rel) {
+        # 24) cok kisa tek parcali mutlak yol: /a/, /c/, /v/, /_s, /up (v1, v2 kalir)
+        if (p ~ /^\/[A-Za-z_][A-Za-z_]?\/?$/) continue
+        # 25) dojo pub/sub topicleri: /dojo/io/start, /dnd/drop
+        if (p ~ /^\/(dojo|dnd)\//) continue
+      }
+      # 26) MVC/Zend parametre parcasi (birlestirilen yolun anlamsiz kismi):
+      #     /folderId/, /elementTypeId/1/id/, /isExternal/1, /hideClosed/true
+      if (p ~ /^\/?([A-Za-z]+\/([0-9]+|true|false|[a-z]+)\/)*([a-z]+[A-Z][A-Za-z]*|id)\/$/) continue
+      if (p ~ /^\/?(([a-z]+[A-Z][A-Za-z]*)\/[0-9]+|[A-Za-z]+\/(true|false))(\/([a-z]+[A-Z][A-Za-z]*)\/([0-9]+|true|false)?)*$/) continue
+      print v
+     }
+    }
+  '
+}
+
+# --- secret seviyelendirme: bilinen format + atama adaylari -> "[seviye][tur] ..." satirlari ---
+# TEK awk cagrisi = tek JS dosyasi. Girdi (stdin): SECRET_ASSIGN_RE eslesmeleri (grep -o).
+#   $1 (ops.): bu dosyadaki SECRET_RE eslesmelerinin dosyasi -> [yuksek] olarak basilir ve ayni
+#              deger (ya da onu iceren deger) atama seviyesinde TEKRAR basilmaz
+#   $2 (ops.): her satirin basina eklenecek onek (extract: "secret<TAB>")
+# Atama: isim + deger ayri degerlendirilir (isim listesi YOK, deger bazli):
+#   isim_kok = isim parcalarindan biri SECRET_ROOTS'ta ve hicbiri SECRET_NAME_DENY'de
+#   deger:  SERT RET (hic gosterme, STRICT=1): yer tutucu / URL-yol / sablon / non-ASCII /
+#             harfsiz / rakamsiz kelime dizisi (ArrowDown, btn-primary-large, inputPassword) /
+#             noktali kucuk harf yolu (auth.login.password) / alfabe sabiti (abcdefghijklmnop..)
+#           GUCLU: uzunluk >= 16 + entropi >= 3.5 + >= 2 karakter sinifi, ya da ham sekil:
+#             32/40/64 hex, >= 32 base64/base64url. UUID (8-4-4-4-12) GUCLU SAYILMAZ (cogu id)
+#           ZAYIF: geri kalan her sey
+#   seviye: kok+GUCLU -> orta | kok+ZAYIF -> supheli | kok yok+GUCLU -> supheli | kok yok+ZAYIF -> yok
+# Ayni dosyada ayni deger birden cok isimle gelirse TEK satir (en yuksek seviye) kalir.
+# STRICT=0: SERT RET kurallari uygulanmaz (seviye tablosu yine uygulanir; yoksa her
+#           x:"abcdef" raporlanirdi). Tirnakla bitmeyen eslesme (env ile verilmis eski tip
+#           SECRET_ASSIGN_RE) degerlendirilemez -> oldugu gibi [supheli][atama].
+secret_check() {
+  awk -v kf="${1:-}" -v pfx="${2:-}" -v strict="${STRICT:-1}" \
+      -v roots="${SECRET_ROOTS-}" -v deny="${SECRET_NAME_DENY-}" '
+    function ent(s,   i, n, c, C, e) {
+      n = length(s); for (i = 1; i <= n; i++) C[substr(s, i, 1)]++
+      for (c in C) e -= (C[c] / n) * log(C[c] / n) / log(2)
+      return e
+    }
+    function cls(w) { return (w ~ /[a-z]/) + (w ~ /[A-Z]/) + (w ~ /[0-9]/) + (w ~ /[^A-Za-z0-9]/) }
+    # kelime gibi harf parcasi: tek harf tipi (hepsi kucuk / hepsi buyuk), buyuk harf orani <= 1/3
+    # ya da camelCase "kambur"larinin ortalama uzunlugu >= 2.4 (toJSON, XMLHttpRequest, ArrowDown
+    # evet; QwErTyUiOp / ZkKmLPqRtV gibi rastgele karisik harf: kambur ort. ~2 -> hayir)
+    function wordish(s,   u, n, i, c, h) {
+      if (s !~ /[A-Z]/ || s !~ /[a-z]/) return 1
+      n = length(s); u = s; if (gsub(/[A-Z]/, "", u) * 3 <= n) return 1
+      h = 0
+      for (i = 1; i <= n; i++) {
+        c = substr(s, i, 1)
+        if (i == 1 || (c ~ /[A-Z]/ && (substr(s, i - 1, 1) ~ /[a-z]/ || substr(s, i + 1, 1) ~ /[a-z]/))) h++
+      }
+      return n >= 2.4 * h
+    }
+    # az rakamli camelCase tanimlayici: Uint8ClampedArray, uniformMatrix4x3fv, Context2D ..
+    # (<= 2 rakam, >= 2 kambur, rakamsiz hali kelime gibi: kambur ort. >= 3.5). Sakarya54 (tek kambur) haric
+    function camelid(w,   u, n, i, c, h) {
+      if (w !~ /^[A-Za-z][A-Za-z0-9]*$/ || w !~ /[A-Z]/ || w !~ /[a-z]/) return 0
+      u = w; if (gsub(/[0-9]/, "", u) > 2) return 0
+      n = length(u); h = 0
+      for (i = 1; i <= n; i++) {
+        c = substr(u, i, 1)
+        if (i == 1 || (c ~ /[A-Z]/ && (substr(u, i - 1, 1) ~ /[a-z]/ || substr(u, i + 1, 1) ~ /[a-z]/))) h++
+      }
+      return h >= 2 && n >= 3.5 * h
+    }
+    # 1 = SERT RET (deger secret olamaz)
+    function hard(w,   l, n, i, a) {
+      l = tolower(w)
+      if (length(w) < 6) return 1
+      if (w ~ /[\200-\377]/) return 1                                                 # non-ASCII: i18n metni (Sifre)
+      if (w ~ /^(https?:|\/|\.\.?\/|#|\.[A-Za-z])/ || index(w, "://")) return 1       # url / yol / css secici
+      if (l ~ /^(mailto|tel|sms|data|javascript|blob|file|about|wss?|ftp):/) return 1     # semali URL (mailto:, data:..)
+      if (w ~ /\$\{|\{\{|\}\}|^%.*%$|^<.*>$|^\[.*\]$|^__.*__$/) return 1               # sablon
+      # yer tutucu: degerin KENDISI yer tutucu olmali ("...EXAMPLEKEY9" gibi icinde gecmesi yetmez)
+      if (l ~ /^(x+|\*+|\.+|-+|_+|#+|0+|1+|1234567?8?9?0?|test(ing)?|demo|sample|example|dummy|placeholder|null|undefined|none|true|false|string|changeme|redacted|hidden|required|optional|default)$/) return 1
+      if (l ~ /xxxx|\*\*\*\*|\.\.\.\.|^(your|my)[_-]|(^|[_-])(insert|replace|change|put|enter)[_-]?(me|your|here)|(^|[_-])here$|^(example|sample|dummy|fake|placeholder|test)[_-]|[_-](example|sample|dummy|placeholder)$/) return 1
+      if (w ~ /^(your|Your|my|My)[A-Z]/) return 1                                     # yourApiKey, myToken
+      if (w !~ /[A-Za-z]/) return 1                                                    # harfsiz: tarih, surum, sayi
+      # --- ek sert retler (spec tablosu disi; gercek bundle dosyalarinda supheli bolumunu dolduruyordu) ---
+      # kod parcasi: iki string arasindaki kod tirnakli deger sanilir ("+this.x+", "+e(n)}return",
+      # ",notStrictEqualObject:", "[CDATA["), virgul / | ile ayrilmis liste ve veri
+      # ("Int8Array,Uint8Array", moment-timezone "Europe/Paris|Poland"), <rootDir>/x
+      if (w ~ /[(){};|,<>]/ || index(w, "[") || index(w, "]") || (w ~ /^\+/ && w ~ /\+$/) || w ~ /^:/ || w ~ /:$/) return 1
+      # rakamsiz kelime dizisi = kod tanimlayicisi / sabit / css sinifi / MIME / nesne yolu:
+      # ArrowDown, componentDidMount, UNSAFE_componentWillMount, btn-primary-large, new-password,
+      # application/json, urn:ietf:params, $__.saveOptions.timestamps, @scope/paket, e@posta. (Tablo bunlari kok isimle
+      # "supheli" yapardi: key:"ArrowDown" -> spec geregi hic gorunmemeli.) Rastgele karisik harf KALIR.
+      if (w !~ /[0-9]/ && w ~ /^[A-Za-z_$.\/:@-]+$/) {
+        n = split(w, a, /[^A-Za-z]+/)
+        for (i = 1; i <= n; i++) if (a[i] != "" && !wordish(a[i])) break
+        if (i > n) return 1
+      }
+      # numarali tanimlayici: kelime + sayi parcalari ayracla (React key:"item-12", "row_3",
+      # "auth_token_3", "col-md-6", "h1-title"). Ayracsiz "Sakarya54" bu kurala GIRMEZ.
+      if (w ~ /^[A-Za-z0-9]+([._:\/-]+[A-Za-z0-9]+)+$/ && w ~ /[A-Za-z]/) {
+        n = split(w, a, /[._:\/-]+/)
+        for (i = 1; i <= n; i++) if (!(a[i] ~ /^[0-9]+$/ || a[i] ~ /^[a-z]+[0-9]+$/ || (a[i] ~ /^[A-Za-z]+$/ && wordish(a[i])))) break
+        if (i > n) return 1
+      }
+      if (w ~ /^[A-Za-z][A-Za-z0-9-]*_[A-Za-z][A-Za-z0-9-]*__[A-Za-z0-9_-]+$/) return 1   # CSS Modules sinifi: Header_wrapper__3xYz9
+      if (w ~ /^[A-Z][A-Z0-9]*(_[A-Z0-9]+)+$/) return 1                                 # SABIT_ADI: MAX_3D_TEXTURE_SIZE, DOM_VK_F1
+      if (l == w && w ~ /^[!*]?\.?[a-z0-9_-]+(\.[a-z0-9_-]+)+$/) return 1             # kucuk harf nesne yolu / i18n anahtari / host
+      if (l ~ /\.(m?js|jsx|tsx?|css|s[ac]ss|less|json|html?|xml|png|jpe?g|gif|svg|webp|ico|woff2?|ttf|eot|map|vue|md|txt)$/) return 1   # dosya adi / yolu
+      if (l ~ /abcdefghijklmnop|qwertyuiop|^0123456789abcdef$|0123456789abcdefabcdef/) return 1               # alfabe sabiti (base64/base36/hex tablosu)
+      return 0
+    }
+    function strong(w,   l, a) {
+      l = length(w)
+      if (w ~ /^[0-9A-Fa-f]+-[0-9A-Fa-f]+-[0-9A-Fa-f]+-[0-9A-Fa-f]+-[0-9A-Fa-f]+$/) {
+        split(w, a, "-")
+        if (length(a[1]) == 8 && length(a[2]) == 4 && length(a[3]) == 4 && length(a[4]) == 4 && length(a[5]) == 12) return 0
+      }
+      if (w ~ /^[0-9A-Fa-f]+$/ && (l == 32 || l == 40 || l == 64)) return 1
+      if (l >= 32 && (w ~ /^[A-Za-z0-9+\/]+=?=?$/ || w ~ /^[A-Za-z0-9_-]+$/)) return 1
+      return (l >= 16 && cls(w) >= 2 && ent(w) >= 3.5)
+    }
+    # isim -> parcalar (camelCase, rakam, - _ . $ sinirlari; kucuk harf) -> 1 = secret adi
+    function nameroot(s,   i, n, c, p, nx, cur, np, P, r) {
+      np = 0; cur = ""; n = length(s)
+      for (i = 1; i <= n; i++) {
+        c = substr(s, i, 1)
+        if (c !~ /[A-Za-z0-9]/) { if (cur != "") P[++np] = tolower(cur); cur = ""; continue }
+        if (cur != "") {
+          p = substr(s, i - 1, 1); nx = substr(s, i + 1, 1)
+          if ((c ~ /[A-Z]/ && (p ~ /[a-z0-9]/ || (p ~ /[A-Z]/ && nx ~ /[a-z]/))) || (c ~ /[0-9]/ && p ~ /[A-Za-z]/) || (c ~ /[A-Za-z]/ && p ~ /[0-9]/)) {
+            P[++np] = tolower(cur); cur = ""
+          }
+        }
+        cur = cur c
+      }
+      if (cur != "") P[++np] = tolower(cur)
+      # tek parca ya da yan yana iki parcanin birlesimi: api+key -> apikey, key+code -> keycode
+      r = 0
+      for (i = 1; i <= np; i++) {
+        if ((P[i] in DN) || (i < np && ((P[i] P[i + 1]) in DN))) return 0
+        if ((P[i] in RT) || (i < np && ((P[i] P[i + 1]) in RT))) r = 1
+      }
+      return r
+    }
+    BEGIN {
+      kre = ENVIRON["SECRET_RE"]
+      n = split(roots, a, /[|, ]+/); for (i = 1; i <= n; i++) if (a[i] != "") RT[tolower(a[i])] = 1
+      n = split(deny, a, /[|, ]+/);  for (i = 1; i <= n; i++) if (a[i] != "") DN[tolower(a[i])] = 1
+      LV[2] = "orta"; LV[3] = "supheli"
+      # bilinen formatlar -> [yuksek][tur]
+      if (kf != "") while ((getline k < kf) > 0) {
+        if (k == "" || (k in K)) continue
+        K[k] = 1; t = "secret"
+        if      (k ~ /^A[KS]IA/)      t = "aws-key"
+        else if (k ~ /^AIza/)         t = "google-api"
+        else if (k ~ /^gh[pousr]_/)   t = "github"
+        else if (k ~ /^xox/)          t = "slack"
+        else if (k ~ /^[sp]k_live_/)  t = "stripe"
+        else if (k ~ /^eyJ/)          t = "jwt"
+        else if (k ~ /PRIVATE KEY/)   t = "private-key"
+        print pfx "[yuksek][" t "] " k
+      }
+    }
+    {
+      m = $0; q = substr(m, length(m), 1)
+      if (q != "\"" && q != "\047" && q != "`") {                    # tirnaksiz (ozel SECRET_ASSIGN_RE)
+        if (!(m in RAW)) { RAW[m] = 1; OUT[++no] = "[supheli][atama] " m }
+        next
+      }
+      b = substr(m, 1, length(m) - 1); sub(/\\$/, "", b)
+      v = b; sub(/^.*["\047`]/, "", v)
+      w = v; if (tolower(w) ~ /^(bearer|basic|token)[ \t]+/) sub(/^[A-Za-z]+[ \t]+/, "", w)
+      if (w == "" || (w in K)) next
+      for (k in K) if (index(w, k)) next                               # bilinen format zaten [yuksek]
+      if (kre != "" && w ~ kre) next
+      if (strict == 1 && hard(w)) next
+      nm = ""; if (match(m, /^[A-Za-z0-9_$.-]+/)) nm = substr(m, 1, RLENGTH)
+      if (length(nm) > 80) nm = substr(nm, length(nm) - 79)          # isim {1,80}
+      s = strong(w); r = (nm != "" && nameroot(nm))
+      # rakamla baslayan ya da >= 16 hex olan isim = tablo/dizi anahtari, degisken adi degil
+      # ({17:"3f2a..chunk hash"}, {25e5:".."}, elliptic {<sha256>:"<sha256>"}) -> kok yoksa
+      # guclu deger de gosterilmez
+      if (strict == 1 && !r && (nm ~ /^[0-9]/ || (length(nm) >= 16 && nm ~ /^[0-9A-Fa-f]+$/))) s = 0
+      # kok yoksa ve deger kod tanimlayicisina benziyorsa (Uint8ClampedArray) ya da isimle >= 4
+      # karakterlik ortak onek tasiyorsa (sirali ad listesi komsulari: ["uniformMatrix4x2fv",
+      # "uniformMatrix4x3fv"], ["OffscreenCanvas","OffscreenCanvasRenderingContext2D"]) gosterme
+      if (strict == 1 && !r && s && (camelid(w) || (length(nm) >= 4 && substr(w, 1, 4) == substr(nm, 1, 4)))) s = 0
+      lv = r ? (s ? 2 : 3) : (s ? 3 : 0)
+      if (!lv) next
+      ln = "[" LV[lv] "][atama] " (nm != "" ? nm ": \"" v "\"" : m)
+      if (w in BEST) { if (lv < BEST[w]) { BEST[w] = lv; OUT[ORD[w]] = ln } next }
+      BEST[w] = lv; ORD[w] = ++no; OUT[no] = ln
+    }
+    END { for (i = 1; i <= no; i++) print pfx OUT[i] }
+  '
+}
+
 extract() {
   local h=${1:-} url f src na ns
   [ -n "$h" ] || return 0
@@ -268,17 +664,21 @@ extract() {
       | sed -E 's/^["'\''`]//; s/["'\''`]$//' \
       | scope_filter > "$WORK/tmp/$h.ep" || true
     grep '^cloud	' "$WORK/tmp/$h.ep" || true
-    grep '^api	' "$WORK/tmp/$h.ep" | cut -f2- | grep -Eiv "$NOISE_RE" | awk '{print "api\t" $0}' || true
+    grep '^api	' "$WORK/tmp/$h.ep" | cut -f2- | grep -Eiv "$NOISE_RE" | ep_filter | awk '{print "api\t" $0}' || true
     rm -f "$WORK/tmp/$h.ep"
     # secret'lar ham dosyadan (beautify bosluk/format degistirebilir)
-    grep -aoE  "$SECRET_RE" "$f" 2>/dev/null        | awk '{print "secret\t" $0}'
-    grep -aoiE "$SECRET_ASSIGN_RE" "$f" 2>/dev/null | awk '{print "secret\t" $0}'
+    # rapor satiri: "[seviye][tur] deger" -> [yuksek][aws-key|google-api|jwt..] bilinen format,
+    # [orta|supheli][atama] isim: "deger". grep aday toplar (deger >= 6), gerisi tek awk (secret_check)
+    grep -aoE  "$SECRET_RE" "$f" > "$WORK/tmp/$h.k" 2>/dev/null || true
+    grep -aoiE "$SECRET_ASSIGN_RE" "$f" 2>/dev/null | secret_check "$WORK/tmp/$h.k" 'secret\t'
+    rm -f "$WORK/tmp/$h.k"
   } | awk -F'\t' '!seen[$0]++' > "$WORK/res/$h.tsv" || true
   [ "$src" = "$f" ] || rm -f "$src"
 
   if [ -s "$WORK/res/$h.tsv" ]; then
     na=$(awk -F'\t' '$1=="api"{n++}    END{print n+0}' "$WORK/res/$h.tsv")
-    ns=$(awk -F'\t' '$1=="secret"{n++} END{print n+0}' "$WORK/res/$h.tsv")
+    ns=$(awk -F'\t' '$1=="secret"{n++; if ($2 ~ /^\[yuksek\]/) y++; else if ($2 ~ /^\[orta\]/) o++; else s++}
+                     END{printf "%d (yuksek:%d orta:%d supheli:%d)", n, y, o, s}' "$WORK/res/$h.tsv")
     detail "    [ara] api:$na secret:$ns   $url"
   else
     rm -f "$WORK/res/$h.tsv"
@@ -316,8 +716,9 @@ fi
 
 export WORK UA API_RE SECRET_RE SECRET_ASSIGN_RE NOISE_RE VENDOR_RE HOST_RE VERBOSE LOG KEEP_JS JSB BEAUTIFY_MAX
 export SCOPE_ONLY="${SCOPE_ONLY:-1}"
-export CLOUD_RE
-export -f dl extract hashf detail scope_filter
+export CLOUD_RE COMBO_RE MODULE_NS_RE SECRET_ROOTS SECRET_NAME_DENY
+export STRICT="${STRICT:-1}"
+export -f dl extract hashf detail scope_filter ep_filter secret_check
 
 say "# bulur basladi: $(date) | hedef: $INPUT | sonuc: $OUT$LOGTXT${PTOOL:+ | pasif: $PTOOL}"
 
@@ -353,7 +754,7 @@ PROGF=0; if [ "$QUIET" != 1 ] && [ "$VERBOSE" != 1 ]; then PROGF=1; fi
 katana "${KARGS[@]}" 2>"$WORK/katana_err.log" \
   | awk -v out="$WORK/js_urls.txt" -v stat="$WORK/kstat" -v logf="$LOG" \
         -v total="$NTARGET" -v prog="$PROGF" '
-      BEGIN { vre=ENVIRON["VENDOR_RE"]; hre=ENVIRON["HOST_RE"]; v=ENVIRON["VERBOSE"] }
+      BEGIN { vre=ENVIRON["VENDOR_RE"]; hre=ENVIRON["HOST_RE"]; cre=ENVIRON["COMBO_RE"]; v=ENVIRON["VERBOSE"] }
       function emit(s){ print s >> logf; if (v==1) { print s; fflush() } }
       {
         sub(/#.*/, ""); if ($0 == "") next
@@ -364,7 +765,7 @@ katana "${KARGS[@]}" 2>"$WORK/katana_err.log" \
         if (l ~ /^https?:\/\/[^?]*\.js([?]|$)/ && !seen[$0]++) {
           u = l; sub(/[?#].*/, "", u); n = split(u, a, "/")
           if (l ~ hre)         { emit("    [js] ELENDI (3rd-party) " $0); skip++ }
-          else if (a[n] ~ vre) { emit("    [js] ELENDI (vendor)    " $0); skip++ }
+          else if (a[n] ~ vre && u !~ cre) { emit("    [js] ELENDI (vendor)    " $0); skip++ }
           else                 { emit("    [js] bulundu            " $0); print > out; found++ }
         }
         if (prog==1 && crawled % 40 == 0)
@@ -394,7 +795,7 @@ if [ -n "$PPID_PASSIVE" ]; then
   NPRAW=$(wc -l < "$WORK/passive_raw.txt" | tr -d ' ')
   awk -v kat="$WORK/js_urls.txt" -v logf="$LOG" '
       BEGIN {
-        vre=ENVIRON["VENDOR_RE"]; hre=ENVIRON["HOST_RE"]
+        vre=ENVIRON["VENDOR_RE"]; hre=ENVIRON["HOST_RE"]; cre=ENVIRON["COMBO_RE"]
         while ((getline k < kat) > 0) { sub(/[?#].*/, "", k); K[k]=1 }
       }
       {
@@ -402,7 +803,7 @@ if [ -n "$PPID_PASSIVE" ]; then
         if (u in K || seen[u]++) next
         l=tolower(u); n=split(l, a, "/")
         if (l ~ hre)         { print "    [js] ELENDI (3rd-party) " u " (pasif)" >> logf; next }
-        if (a[n] ~ vre)      { print "    [js] ELENDI (vendor)    " u " (pasif)" >> logf; next }
+        if (a[n] ~ vre && l !~ cre) { print "    [js] ELENDI (vendor)    " u " (pasif)" >> logf; next }
         print u
       }' "$WORK/passive_raw.txt" > "$WORK/passive_cand.txt" || true
   NPCAND=$(wc -l < "$WORK/passive_cand.txt" | tr -d ' ')
@@ -443,40 +844,90 @@ find "$WORK/js" -type f -name '*.js' -exec basename {} .js \; \
 watch_progress "$!" "$NFILES" "$WORK/arastat" "araniyor:   "
 
 # --- rapor: once SECRET ozeti, sonra domain -> URL -> api yollari ---
-# domain<tab>url<tab>hash listesi (bulgusu olanlar)
-awk -F'\t' '{split($2,a,"/"); print a[3] "\t" $2 "\t" $1}' "$WORK/map.tsv" \
-  | sort -u > "$WORK/index.tsv"
+# ayni JS tek blokta: URL varyantlari (?v=.., #.., :443/:80, host harf buyuklugu) ve ayni
+# icerik (ayni hash, farkli yol/host: www/yalin host, Moodle requirejs.php/<ad>.js) birlesir
+# (union-find). Gosterilen URL: query'siz olan, sonra en kisa. Diger URL'ler log'a yazilir.
+# groups.tsv: domain<TAB>url<TAB>hash'ler (boslukla)<TAB>diger URL sayisi
+awk -F'\t' -v logf="$LOG" '
+  function nrm(u,   s, h, r) {
+    s = u; sub(/[?#].*$/, "", s)
+    if (!match(s, /^[A-Za-z]+:\/\/[^\/]*/)) return s
+    h = tolower(substr(s, 1, RLENGTH)); r = substr(s, RLENGTH + 1)
+    if (h ~ /^https:/) sub(/:443$/, "", h); else if (h ~ /^http:/) sub(/:80$/, "", h)
+    return h r
+  }
+  function root(x) { while (P[x] != x) { P[x] = P[P[x]]; x = P[x] } return x }
+  function better(a, b,   qa, qb) {
+    qa = (a ~ /[?#]/); qb = (b ~ /[?#]/)
+    if (qa != qb) return qb
+    if (length(a) != length(b)) return length(a) < length(b)
+    return (a "") < (b "")
+  }
+  $1 != "" && $2 != "" {
+    kh = "h " $1; ku = "u " nrm($2)
+    if (!(kh in P)) P[kh] = kh
+    if (!(ku in P)) P[ku] = ku
+    a = root(kh); b = root(ku); if (a != b) P[b] = a
+    if (!(($1 SUBSEP $2) in seen)) { seen[$1, $2] = 1; n++; H[n] = $1; U[n] = $2 }
+  }
+  END {
+    for (i = 1; i <= n; i++) {
+      r = root("h " H[i])
+      if (!((r SUBSEP H[i]) in gh)) { gh[r, H[i]] = 1; HS[r] = HS[r] (HS[r] == "" ? "" : " ") H[i] }
+      if (!((r SUBSEP U[i]) in gu)) { gu[r, U[i]] = 1; NU[r]++; if (!(r in B) || better(U[i], B[r])) B[r] = U[i] }
+    }
+    for (r in B) { split(B[r], sp, "/"); printf "%s\t%s\t%s\t%d\n", sp[3], B[r], HS[r], NU[r] - 1 }
+    for (i = 1; i <= n; i++) {
+      r = root("h " H[i])
+      if (U[i] != B[r] && !lg[U[i]]++) print "    [rapor] ayni icerik/varyant: " U[i] "  ->  " B[r] >> logf
+    }
+  }' "$WORK/map.tsv" | sort -t$'\t' -k1,1 -k2,2 > "$WORK/groups.tsv"
 
-# tum secret'lari URL'siyle topla
-: > "$WORK/secrets.txt"
-while IFS=$'\t' read -r dom url h; do
-  [ -s "$WORK/res/$h.tsv" ] || continue
-  awk -F'\t' -v u="$url" '$1=="secret"{printf "  %-55s  <= %s\n", $2, u}' "$WORK/res/$h.tsv"
-done < "$WORK/index.tsv" | sort -u > "$WORK/secrets.txt"
-
-# bulut URL'lerini (scope disi ama ilginc) URL'siyle topla
-while IFS=$'\t' read -r dom url h; do
-  [ -s "$WORK/res/$h.tsv" ] || continue
-  awk -F'\t' -v u="$url" '$1=="cloud"{printf "  %-55s  <= %s\n", $2, u}' "$WORK/res/$h.tsv"
-done < "$WORK/index.tsv" | sort -u > "$WORK/cloud.txt"
+# tek gecis: grup basina sonuc dosyalarini birlestir -> secret / bulut / endpoint bolumleri
+# (endpoint degerleri grup icinde tekillenir ve C sirasina gore dizilir; eski "sort -u" ile ayni)
+: > "$WORK/secrets.txt"; : > "$WORK/cloud.txt"; : > "$WORK/ep.txt"
+awk -F'\t' -v W="$WORK" -v sec="$WORK/secrets.txt" -v cld="$WORK/cloud.txt" \
+    -v ep="$WORK/ep.txt" -v st="$WORK/rstat" '
+  {
+    dom = $1; url = $2; nh = split($3, hs, " "); nal = $4 + 0
+    na = 0; hit = 0; split("", A); split("", L)
+    for (i = 1; i <= nh; i++) {
+      f = W "/res/" hs[i] ".tsv"
+      while ((getline line < f) > 0) {
+        hit = 1; t = line; sub(/\t.*$/, "", t); v = substr(line, length(t) + 2)
+        if (t == "api") { if (!(v in A)) { A[v] = 1; L[++na] = v } }
+        else if (t == "secret") {    # seviye sirasi icin bastaki sayi (yuksek 1, orta 2, supheli 3); sort sonrasi atilir
+          rk = (v ~ /^\[yuksek\]/) ? 1 : (v ~ /^\[orta\]/) ? 2 : 3
+          printf "%d\t  %-55s  <= %s\n", rk, v, url > sec
+        }
+        else if (t == "cloud")  printf "  %-55s  <= %s\n", v, url > cld
+      }
+      close(f)
+    }
+    nhit += hit
+    if (na == 0) next
+    for (i = 2; i <= na; i++) { x = L[i]; for (j = i - 1; j >= 1 && (L[j] "") > (x ""); j--) L[j + 1] = L[j]; L[j + 1] = x }
+    if (dom != prev) { printf "\n===== %s =====\n", dom > ep; prev = dom }
+    printf "\n[%s]%s\n", url, (nal > 0 ? "  (+" nal " URL: ayni icerik / varyant, bkz. log)" : "") > ep
+    for (i = 1; i <= na; i++) print "  " L[i] > ep
+    napi += na
+  }
+  END { print nhit + 0, napi + 0 > st }' "$WORK/groups.tsv"
+# secret: seviyeye gore (yuksek, orta, supheli), sonra alfabetik; sira sayisi atilir
+sort -u "$WORK/secrets.txt" | cut -f2- > "$WORK/secrets.srt" && mv -f "$WORK/secrets.srt" "$WORK/secrets.txt"
+sort -u -o "$WORK/cloud.txt" "$WORK/cloud.txt"
 
 {
   echo "# bulur — $(date)"
   echo "# hedef listesi: $INPUT | komut: $(basename "$0") $ARGS"
   echo
   echo "## 1) OLASI SECRET / TOKEN  (once bunlara bak; false-positive olabilir, dogrula)"
+  echo "#    [yuksek] bilinen format (AKIA, AIza, ghp_, JWT, PEM..) | [orta] secret adi + guclu deger"
+  echo "#    [supheli] secret adi + zayif deger YA DA siradan ad + guclu deger"
   if [ -s "$WORK/secrets.txt" ]; then cat "$WORK/secrets.txt"; else echo "  (bulunamadi)"; fi
   echo
   echo "## 2) API YOLLARI / ENDPOINTLER  (domain bazli)"
-  prev=""
-  while IFS=$'\t' read -r dom url h; do
-    [ -s "$WORK/res/$h.tsv" ] || continue
-    # sadece cloud/secret'i olan dosya burada listelenmez (grep -q yok: SIGPIPE+pipefail riski)
-    awk -F'\t' '$1=="api"{f=1} END{exit !f}' "$WORK/res/$h.tsv" || continue
-    if [ "$dom" != "$prev" ]; then printf '\n===== %s =====\n' "$dom"; prev=$dom; fi
-    printf '\n[%s]\n' "$url"
-    awk -F'\t' '$1=="api"{print "  " $2}' "$WORK/res/$h.tsv" | sort -u
-  done < "$WORK/index.tsv"
+  cat "$WORK/ep.txt"
   echo
   echo "## 3) BULUT SERVISLERI  (scope disi ama ilginc: firebase, s3, azure blob, api gateway... erisimi/izni elle kontrol et)"
   if [ -s "$WORK/cloud.txt" ]; then cat "$WORK/cloud.txt"; else echo "  (bulunamadi)"; fi
@@ -489,8 +940,9 @@ if [ "$KEEP_JS" = 1 ]; then
   say "    [i] JS dosyalari: $JSDIR (hash -> URL: map.tsv)"
 fi
 
-NHIT=$(find "$WORK/res" -type f | wc -l | tr -d ' ')
-NSEC=$( (cat "$WORK"/res/*.tsv 2>/dev/null || true) | awk -F'\t' '$1=="secret"{n++} END{print n+0}')
-NAPI=$( (cat "$WORK"/res/*.tsv 2>/dev/null || true) | awk -F'\t' '$1=="api"{n++}    END{print n+0}')
-NCLD=$( (cat "$WORK"/res/*.tsv 2>/dev/null || true) | awk -F'\t' '$1=="cloud"{n++}  END{print n+0}')
-say "$(ts) [+] Bitti (toplam ${SECONDS}s). $NHIT dosyada: $NSEC olasi secret, $NAPI api yolu, $NCLD bulut URL -> $OUT$LOGTXT"
+# ozet sayilari RAPORDAN (tekillestirilmis): grup = ayni JS (URL varyantlari/ayni icerik tek)
+read -r NHIT NAPI 2>/dev/null < "$WORK/rstat" || { NHIT=0 NAPI=0; }
+NSEC=$(wc -l < "$WORK/secrets.txt" | tr -d ' ')
+NSECL=$(awk '/^  \[yuksek\]/{y++} /^  \[orta\]/{o++} /^  \[supheli\]/{s++} END{printf "yuksek:%d orta:%d supheli:%d", y, o, s}' "$WORK/secrets.txt")
+NCLD=$(wc -l < "$WORK/cloud.txt" | tr -d ' ')
+say "$(ts) [+] Bitti (toplam ${SECONDS}s). $NHIT JS dosyasinda: $NSEC olasi secret ($NSECL), $NAPI api yolu, $NCLD bulut URL -> $OUT$LOGTXT"
