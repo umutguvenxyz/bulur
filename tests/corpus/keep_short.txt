@@ -1,0 +1,4 @@
+p/my-product
+u/kullanici_x
+s/abc123
+p/urun_adi

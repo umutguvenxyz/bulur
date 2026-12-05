@@ -1,0 +1,2 @@
+http://127.0.0.1:@PORT@/js/verify.js
+http://127.0.0.1:@PORT@/js/sens.js

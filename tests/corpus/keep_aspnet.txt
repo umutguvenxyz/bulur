@@ -1,0 +1,6 @@
+../Home/GetList
+../Home/Save
+../Account/Login
+../Ogrenci/Liste
+./Personel/Kaydet
+../Rapor/Getir

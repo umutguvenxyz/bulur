@@ -1,0 +1,10 @@
+#!/bin/sh
+# sahte projectdiscovery httpx (testler icin): ag'a cikmaz, stdin OKUMAZ.
+# -h -> "-mc" iceren yardim (bulur bununla tanir); -l <dosya> -> dosyadaki URL'leri aynen basar
+# (hepsi "canli" sayilir; gercek canlilik kontrolu indirme adiminda olur).
+for a in "$@"; do case $a in -h|--help) echo "  -mc, -match-code   (sahte httpx)"; exit 0 ;; esac; done
+while [ $# -gt 0 ]; do
+  if [ "$1" = -l ] && [ $# -ge 2 ]; then cat "$2"; exit 0; fi
+  shift
+done
+exit 0

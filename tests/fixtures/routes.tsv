@@ -1,0 +1,23 @@
+# yol	durum	content-type	eylem   (bkz. tests/server.py; @PORT@ = sunucu portu)
+/js/missing.js	404	text/html	body:<html><body>yok</body></html>
+/js/jsx.js	200	application/javascript	file:js/jsx-src.txt
+/js/doctype-js.js	200	application/javascript; charset=utf-8	body:<!DOCTYPE html> degil; var d = "/api/doctype/js-kabul";\n
+/js/plain.js	200	text/plain; charset=utf-8	file:js/plain-src.txt
+/js/plainhtml.js	200	text/plain	body:\n  <!DOCTYPE html><html><head></head><body>soft 404</body></html>\n
+/js/nocontenttype.js	200	-	body:var nct = "/api/nocontenttype/kabul";\n
+/js/config.js	200	application/json	body:{"apiKey":"Qw7Er9Ty2Ui4Op6As8Df","api":"/api/json/conf"}\n
+/js/style.js	200	text/css	body:body { color: red; background: url("/img/x.png"); }\n
+/js/pic.js	200	image/png	body:PNGxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n
+/js/xml.js	200	application/xml	body:<?xml version="1.0"?><a>"/api/xml/olmamali"</a>\n
+/js/redir-in.js	302	text/html	redirect:/js/redir-target.js
+/js/redir-out.js	302	text/html	redirect:http://localhost:@PORT@/js/lh.js
+/js/redir-invalid.js	301	-	redirect:http://baska-site.invalid/x.js
+/js/redir-loop.js	302	-	redirect:/js/redir-loop.js
+/js/bignolen.js	200	application/javascript	nolen:js/big.js
+/js/hdr.js	200	application/javascript	file:js/hdr-src.txt	SourceMap: /maps/hdr.map
+/js/files/nohead.tar.gz	200	application/gzip	file:files/nohead.tar.gz	X-Test-No-Head: 1
+/files/gone.sql	404	text/html	body:<html><body>yok</body></html>
+/files/norange.zip	200	application/zip	file:files/big.zip	X-Test-No-Range: 1
+/.env	200	text/plain	file:files/env.txt
+/.git/config	200	text/plain	file:files/git-config.txt
+/redir/out.zip	302	-	redirect:http://localhost:@PORT@/files/redir-hedef.zip

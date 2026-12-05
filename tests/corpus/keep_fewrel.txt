@@ -1,0 +1,7 @@
+../user/delete
+./cart/add
+image/delete
+images/${id}
+font/list
+captcha/image
+icons/${name}

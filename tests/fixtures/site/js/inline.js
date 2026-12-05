@@ -1,0 +1,2 @@
+var x = "/api/inline/derlenmis";
+//# sourceMappingURL=data:application/json;charset=utf-8;base64,eyJ2ZXJzaW9uIjogMywgInNvdXJjZXMiOiBbIndlYnBhY2s6Ly9kZW1vLy4vc3JjL2lubGluZS50cyJdLCAic291cmNlc0NvbnRlbnQiOiBbInZhciBpID0gXCIvYXBpL2lubGluZS9lbmRwb2ludFwiO1xuIl0sICJtYXBwaW5ncyI6ICJBQUFBIn0=

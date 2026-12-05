@@ -28,11 +28,34 @@ export LC_ALL=C
 #    DL_JOBS=32       paralel indirme sayisi
 #    KEEP_JS=0        1 = indirilen JS'leri sonuc dosyasinin yanina kaydet
 #    VENDOR_RE=...    dosya adinda bu regex gecerse atlanir
-#    INTEREST_RE=...  hangi satirlarin raporlanacagi (regex)
+#    API_RE=...       endpoint aday regex'i (genis yakalama; tirnakli yol/URL + eski api desenleri)
+#    NOISE_RE=...     endpoint adayi bu regex'e uyarsa atilir (3rd-party, statik dosya, MIME...)
+#    SECRET_RE=...    bilinen formatli anahtar regex'i ([yuksek]: AKIA, AIza, ghp_, JWT, PEM..)
+#    SECRET_ASSIGN_RE=... isim = "deger" atama aday regex'i (seviye secret_check ile)
+#    UA=...           indirmede kullanilan User-Agent
 #    PASSIVE=0        1 = -w ile ayni (arsiv kaynaklari acik)
 #    P_MAXTIME=10     pasif (arsiv) URL'ler icin indirme zaman asimi (sn)
 #    BEAUTIFY=1       0 = js-beautify adimini kapat
 #    BEAUTIFY_MAX=3000000  bundan buyuk (byte) JS'ler beautify edilmeden taranir
+#    MIN_JS_SIZE=20   bundan kucuk (byte) JS atlanir ("cok kucuk"); sadece bosluk / ; / {} /
+#                     yorumdan ibaret dosya da atlanir ("bos icerik")
+#    MAX_JS_SIZE=50000000  bundan buyuk (byte) JS indirilmez ("cok buyuk"; curl --max-filesize,
+#                     sunucu boyut bildirmezse indirme sonrasi kontrol)
+#    SENS_RE=...      hassas dosya referansi regex'i (kucuk harfli yola, sonuna uyar; varsayilan:
+#                     env db arsiv yedek anahtar log repo config meta dokuman gruplarinin birlesimi).
+#                     "" = kapat; "+" ile baslarsa eklenir: SENS_RE='+\.secret$' (-> [diger] grubu)
+#    SENS_DOCS=1      0 = dokuman grubunu (pdf xlsx xls csv docx doc odt ods) kapat
+#    MAX_MAP_SIZE=100000000  bundan buyuk (byte) source map indirilmez / gomulu map cozulmez
+#    MAP_GUESS=0      1 = sourceMappingURL'i olmayan JS icin <js_url>.map dene (JS basina 1 istek,
+#                     sadece scope ici)
+#    MAP_SKIP_VENDOR=1  0 = map icindeki node_modules/, webpack/bootstrap, (webpack)/ kaynaklarini da tara
+#    VERIFY=0         1 = hassas dosya referanslarini kontrol et (sadece scope ici; HEAD, sonra
+#                     "Range: bytes=0-2047" GET; dosya tamamen indirilmez). Durum: referans /
+#                     erisilebilir (2xx, HTML degil) / dogrulandi (zip, gzip, 7z, rar, SQLite, PEM,
+#                     .env, .git/config, SQL imzasi). 0 iken bu referanslara HIC istek atilmaz
+#    VERIFY_MAX=200   VERIFY=1'de en fazla bu kadar URL kontrol edilir
+#    VERIFY_RATE=5    VERIFY=1'de saniyede en fazla istek (0 = sinirsiz)
+#    JSON=1           0 = <ad>.json yazma (varsayilan: metin raporun yanina her zaman <ad>.json)
 #    SCOPE_ONLY=1     rapordaki mutlak URL'ler sadece hedef domain(ler)e aitse kalir
 #                     (girdideki host + alt domainleri; goreli yollar hep kalir). 0 = kapat
 #    CLOUD_RE=...     scope disi olsa da TUTULAN bulut host'lari (firebase, s3, azure blob...)
@@ -72,15 +95,22 @@ export LC_ALL=C
 #  Secret seviyeleri (rapor bolum 1, bu sirayla):
 #    [yuksek]  bilinen format: AKIA/ASIA, AIza, ghp_, xox*, sk_live/pk_live, JWT, PEM
 #    [orta]    secret adi + GUCLU deger      clientSecret: "Qw7Er9Ty2Ui4Op6As8Df"
-#    [supheli] secret adi + ZAYIF deger      password: "Sakarya54"
+#    [supheli] secret adi + ZAYIF deger      password: "Deneme54"
 #              ya da siradan ad + GUCLU deger foo: "Zk3k9Lm2Pq8Rt5Vw1Xy4aaQ"
 #    (siradan ad + zayif deger gosterilmez). Isim listesi YOK: her tirnakli atama adaydir,
 #    isim camelCase/-/_/. ile parcalanip SECRET_ROOTS / SECRET_NAME_DENY ile degerlendirilir.
 #    GUCLU = >= 16 karakter + entropi >= 3.5 + >= 2 karakter sinifi, ya da 32/40/64 hex,
 #    ya da >= 32 base64/base64url. UUID guclu sayilmaz. Ayni deger tek satir (en yuksek seviye).
 #
-#  Rapor: ayni JS'in URL varyantlari (?v=.., :443, ayni icerik/hash) TEK blokta
-#         gosterilir; diger URL'ler -l log dosyasinda "[rapor] ayni icerik" satirinda.
+#  Rapor: 1) secret  2) endpoint ([ws] = WebSocket)  3) bulut  4) hassas dosya referanslari
+#         (JS'te gecen backup.zip, .env, /x.sql ...; varligi DOGRULANMAZ, istek atilmaz)
+#         5) source map (sourceMappingURL / SourceMap basligi / gomulu data: map; kaynak kodlari
+#         ayni analizden gecer, bulgu kaynagi "app.js.map -> src/x.ts" olarak yazilir).
+#         Ayni JS'in URL varyantlari (?v=.., :443, ayni icerik/hash) TEK blokta gosterilir;
+#         diger URL'ler -l log dosyasinda "[rapor] ayni icerik" satirinda.
+#         Source map icin jq ya da python3 gerekir (yoksa o adim atlanir).
+#  JSON: <ad>.json (tool, started, finished, args, targets, summary, findings[]); ozet sayilari
+#         metin raporla aynidir; ayni bulgu birden cok JS'ten gelirse tek finding + cok sources.
 #
 #  Ornekler:
 #    bulur domains.txt                     # normal tarama
@@ -88,7 +118,7 @@ export LC_ALL=C
 #    DEPTH=5 KTIME=5m bulur domains.txt -l # derin crawl, log dosyasi ile
 #    KEEP_JS=1 bulur domains.txt -q        # sessiz, JS'leri sakla
 #
-#  Gerekli: katana, curl | Opsiyonel: js-beautify, gau/waybackurls, httpx
+#  Gerekli: katana, curl | Opsiyonel: js-beautify, gau/waybackurls, httpx, jq (ya da python3)
 # ============================================================
 
 # kullanim: usage [cikis_kodu]  -> -h ile 0 (stdout), hatali kullanimda 1 (stderr)
@@ -139,11 +169,13 @@ KEEP_JS="${KEEP_JS:-0}"
 P_MAXTIME="${P_MAXTIME:-10}"
 BEAUTIFY="${BEAUTIFY:-1}"
 BEAUTIFY_MAX="${BEAUTIFY_MAX:-3000000}"   # bu boyuttan (byte) buyuk JS beautify edilmez (python js-beautify ~2sn/MB)
+MIN_JS_SIZE="${MIN_JS_SIZE:-20}"          # bundan kucuk (byte) indirilen JS atlanir (kucuk config dosyalari degerli)
+MAX_JS_SIZE="${MAX_JS_SIZE:-50000000}"    # bundan buyuk JS indirilmez / atilir (curl --max-filesize + sonradan kontrol)
 UA="${UA:-Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36}"
 DEF_VENDOR_RE='jquery|bootstrap|gtag|gtm\.js|analytics|polyfill|react|vue\.min|angular|modernizr|lodash|moment|hotjar|recaptcha|fbevents|datatables|kendo|tinymce|ckeditor|codemirror|xlsx|filesaver|jstree|select2|swiper|slick|owl\.carousel|chart(\.min|js)|highcharts|fullcalendar|pdfmake|mathjax|popper|tippy|flatpickr|dropzone|font-?awesome|three\.min|d3\.min|sweetalert|toastr|moment-timezone'
 # tam dosya adina CAPALI kutuphaneler (user.js / pdf.js / dojo.js gibi uygulama kodu
 # olabilecek genel adlar bilerek YOK: dojo build katmani / ozel pdf.js uygulama kodu tasiyabilir)
-DEF_VENDOR_RE="$DEF_VENDOR_RE"'|^pdf\.worker(\.min)?\.m?js$|^ext-all[a-z-]*(\.min)?\.js$|^chart(\.bundle|\.umd)?(\.min)?\.js$|^(mustache|tether|require|requirejs|prism|jwplayer)(\.min)?\.js$|^videojs[a-z0-9.-]*\.js$|^video\.min\.js$|\.pkgd(\.min)?\.js$|^vendors?(\.min)?\.js$'
+DEF_VENDOR_RE="$DEF_VENDOR_RE"'|^pdf\.worker(\.min)?\.[mc]?js$|^ext-all[a-z-]*(\.min)?\.[mc]?js$|^chart(\.bundle|\.umd)?(\.min)?\.[mc]?js$|^(mustache|tether|require|requirejs|prism|jwplayer)(\.min)?\.[mc]?js$|^videojs[a-z0-9.-]*\.[mc]?js$|^video\.min\.[mc]?js$|\.pkgd(\.min)?\.[mc]?js$|^vendors?(\.min)?\.[mc]?js$'
 VENDOR_RE="${VENDOR_RE:-$DEF_VENDOR_RE}"
 # Moodle birlestirici yukleyicileri (/lib/requirejs.php/<rev>/Chart.js ...): dosya adi ne olursa
 # olsun TUM AMD paketi doner (uygulama kodu dahil) -> vendor filtresi bunlara uygulanmaz
@@ -155,19 +187,20 @@ HOST_RE='^https?://([^/]*\.)?(googletagmanager|google-analytics|doubleclick|goog
 #      yazarsan bash ilk } ile ifadeyi kapatir ve regex bozulur.
 # 1) API / endpoint: "GENIS YAKALA + AGRESIF FILTRELE" (LinkFinder tarzi)
 #    a) tirnak/backtick icindeki TUM path-benzeri string'ler:
-#       "https://..", "//host/..", "/..", "./..", "../..", "a/b..", "x.php?.."
+#       "https://..", "wss://..", "//host/..", "/..", "./..", "../..", "a/b..", "x.php?.."
 #    b) eski api-isaretli yollar (/api, /v1, /graphql, /rest, dinamik uclar) -> tirnaksiz olsa da
 #    Yanlis pozitifleri NOISE_RE eler (3rd-party, statik dosya, MIME, tarih formati, modul yolu...)
+# shellcheck disable=SC2089   # regex: tirnaklar bilerek literal
 JQ='["'"'"'`]'                        # acilis/kapanis: " ' `
 JC='[A-Za-z0-9_~.%/?=&+:@!$#{}-]'     # string icinde izinli karakter (bosluk, , ; ( ) yok -> kod parcasi yakalanmaz)
 JR='[A-Za-z0-9_${}-]'                 # goreli yolun ilk karakteri (${ ile baslayan template literal dahil)
 # NOT: BSD grep RE_DUP_MAX=255 -> {n,m} sinirlari 255'i asmamali (250 = guvenli)
 OLD_API_RE='/api(/[A-Za-z0-9._~%?=&+-]+)+|/graphql[A-Za-z0-9._~%/?=&+-]*|/rest/[A-Za-z0-9._~%?=&+-]+|/v[0-9]+/[A-Za-z0-9._~%?=&+-]+|/[A-Za-z0-9._~%/-]+\.(json|php|aspx?|ashx|asmx|axd|svc|jsp|do|action|cgi)([?][A-Za-z0-9._~%=&+-]*)?'
-DEF_API_RE="${JQ}(https?://${JC}{3,250}|/${JC}{1,250}|\.\.?/${JC}{1,250}|${JR}[A-Za-z0-9_.\${}-]*/${JC}{1,250}|[A-Za-z0-9_-]+\.(json|php|aspx?|ashx|asmx|axd|svc|jsp|do|action|cgi)([?]${JC}{0,200})?)${JQ}|${OLD_API_RE}"
+DEF_API_RE="${JQ}((https?|wss?)://${JC}{3,250}|/${JC}{1,250}|\.\.?/${JC}{1,250}|${JR}[A-Za-z0-9_.\${}-]*/${JC}{1,250}|[A-Za-z0-9_-]+\.(json|php|aspx?|ashx|asmx|axd|svc|jsp|do|action|cgi)([?]${JC}{0,200})?)${JQ}|${OLD_API_RE}"
 API_RE="${API_RE:-$DEF_API_RE}"
 # Atilacak gurultu (genis yakalama oldugu icin AGRESIF): 3rd-party, xml namespace,
 # statik dosyalar, MIME tipleri, tarih formatlari, webpack/modul yollari, anlamsiz kisa degerler
-DEF_NOISE_RE='googletagmanager|google-analytics|doubleclick|googlesyndication|gstatic|facebook\.(net|com)|hotjar|clarity\.ms|cdnjs|jsdelivr|unpkg|cloudflareinsights|w3\.org|schema\.org|example\.(com|org|net)|sizzlejs|jquery|mozilla\.org|git(hub|lab)\.com|npmjs|purl\.org|xmlns|ns\.adobe\.com|/TR/|fonts\.googleapis|youtube\.com|youtu\.be|twitter\.com|linkedin\.com|instagram\.com|reactjs\.org|react\.dev|vuejs\.org|angular\.io|stackoverflow\.com|wikipedia\.org|creativecommons\.org|apache\.org|opensource\.org|getbootstrap|fontawesome|sentry\.io|momentjs|lodash\.com|polyfill\.io|node_modules|webpack|\.(png|jpe?g|gif|svg|css|s[ac]ss|less|woff2?|ttf|eot|otf|ico|map|m?jsx?|tsx?|vue|webp|avif|bmp|mp[34]|webm|ogg|wav|glb|gltf)([?#]|$)|^(text|application|image|audio|video|font|multipart|model|message)/(x-[a-z0-9.+-]+|vnd\.[a-z0-9.+-]+|[a-z0-9-]+[.+][a-z0-9.+-]+|json|xml|html|xhtml|plain|css|csv|javascript|ecmascript|vbscript|xsl|xslt|pdf|zip|gzip|octet-stream|png|jpe?g|pjpeg|gif|webp|svg|bmp|tiff?|avif|heic|heif|ico|mp4|mpeg|ogg|webm|wav|mp3|aac|flac|opus|calendar|markdown|rtf|msword|woff2?|ttf|otf|sfnt|form-data|mixed|alternative|related|rfc822|wasm|richtext|tab-separated-values|vtt|event-stream|quicktime|3gpp2?|gltf-binary|template|babel|typescript|jsx|plain-text)$|^(d{1,4}|m{1,4}|y{2,4}|h{1,2})[/.-]|^[0-9./:+-]+$|^/+$|^\.\.?/[a-z0-9_-]*$|^.{1,2}$|^[a-z]/[a-z]+$|^[a-z]+/[a-z]$|^(and|for)/(or|in)$|^https?/[0-9.]+$|^sha-?[0-9]+/[0-9]+$|githubusercontent\.com|webkit\.org|chromium\.org|crbug\.com|bugzilla\.|^(core-js|babel-runtime|regenerator-runtime|react-dom|rxjs|tslib|readable-stream)/'
+DEF_NOISE_RE='googletagmanager|google-analytics|doubleclick|googlesyndication|gstatic|facebook\.(net|com)|hotjar|clarity\.ms|cdnjs|jsdelivr|unpkg|cloudflareinsights|w3\.org|schema\.org|example\.(com|org|net)|sizzlejs|jquery|mozilla\.org|git(hub|lab)\.com|npmjs|purl\.org|xmlns|ns\.adobe\.com|fonts\.googleapis|youtube\.com|youtu\.be|twitter\.com|linkedin\.com|instagram\.com|reactjs\.org|react\.dev|vuejs\.org|angular\.io|stackoverflow\.com|wikipedia\.org|creativecommons\.org|apache\.org|opensource\.org|getbootstrap|fontawesome|sentry\.io|momentjs|lodash\.com|polyfill\.io|node_modules|webpack|\.(png|jpe?g|gif|svg|css|s[ac]ss|less|woff2?|ttf|eot|otf|ico|map|[mc]?jsx?|tsx?|vue|webp|avif|bmp|mp[34]|webm|ogg|wav|glb|gltf)([?#]|$)|^(text|application|image|audio|video|font|multipart|model|message)/(x-[a-z0-9.+-]+|vnd\.[a-z0-9.+-]+|[a-z0-9-]+[.+][a-z0-9.+-]+|json|xml|html|xhtml|plain|css|csv|javascript|ecmascript|vbscript|xsl|xslt|pdf|zip|gzip|octet-stream|png|jpe?g|pjpeg|gif|webp|svg|bmp|tiff?|avif|heic|heif|ico|mp4|mpeg|ogg|webm|wav|mp3|aac|flac|opus|calendar|markdown|rtf|msword|woff2?|ttf|otf|sfnt|form-data|mixed|alternative|related|rfc822|wasm|richtext|tab-separated-values|vtt|event-stream|quicktime|3gpp2?|gltf-binary|template|babel|typescript|jsx|plain-text)$|^(d{1,4}|m{1,4}|y{2,4}|h{1,2})[/.-]|^[0-9./:+-]+$|^/+$|^\.\.?/[a-z0-9_-]*$|^.{1,2}$|^[a-z]/[a-z]+$|^[a-z]+/[a-z]$|^(and|for)/(or|in)$|^https?/[0-9.]+$|^sha-?[0-9]+/[0-9]+$|githubusercontent\.com|webkit\.org|chromium\.org|crbug\.com|bugzilla\.|^(core-js|babel-runtime|regenerator-runtime|react-dom|rxjs|tslib|readable-stream)/'
 NOISE_RE="${NOISE_RE:-$DEF_NOISE_RE}"
 # STRICT=1: bilinen JS kutuphane / framework MODUL ad alanlari. Goreli (bastaki / olmayan)
 # deger bu koklerden biriyle + "/" ile basliyorsa modul kimligidir, endpoint degil -> atilir.
@@ -191,6 +224,41 @@ case $MODULE_NS_RE in +*) MODULE_NS_RE="$DEF_MODULE_NS_RE|${MODULE_NS_RE#+}" ;; 
 # host'un SONUNA uyar (orn bucket.s3.eu-west-1.amazonaws.com, proje.firebaseio.com)
 DEF_CLOUD_RE='(^|\.)(firebaseio\.com|firebasedatabase\.app|firebaseapp\.com|firebasestorage\.app|firebasestorage\.googleapis\.com|web\.app|appspot\.com|amazonaws\.com|cloudfront\.net|awsapps\.com|amplifyapp\.com|on\.aws|storage\.googleapis\.com|run\.app|cloudfunctions\.net|blob\.core\.windows\.net|file\.core\.windows\.net|azurewebsites\.net|azurestaticapps\.net|azure-api\.net|azureedge\.net|azurefd\.net|cloudapp\.azure\.com|database\.windows\.net|digitaloceanspaces\.com|ondigitalocean\.app|herokuapp\.com|onrender\.com|fly\.dev|supabase\.co|vercel\.app|netlify\.app|pages\.dev|workers\.dev|r2\.dev|r2\.cloudflarestorage\.com|backblazeb2\.com|wasabisys\.com|oraclecloud\.com|aliyuncs\.com|myqcloud\.com|algolia\.net|algolianet\.com|mongodb\.net|elastic-cloud\.com|cloud\.es\.io|ngrok\.io|ngrok-free\.app)$'
 CLOUD_RE="${CLOUD_RE-$DEF_CLOUD_RE}"
+# Hassas dosya referanslari (rapor bolum 4): JS icinde TIRNAKLI gecen ve adi / uzantisi hassas
+# bir dosyaya isaret eden degerler (backup.zip, .env, /backup/db.sql, config/prod.yml ...).
+# Dosyanin varligi DOGRULANMAZ, bu degerlere istek ATILMAZ. Gruplar TEK yerde: satir basina
+# "grup regex". Regex kucuk harfli YOLA uygulanir: query/fragment ve mutlak URL'de sema+host atilir,
+# yol her zaman "/" ile baslar ("backup.zip" -> "/backup.zip"; bu yuzden (^|/) yerine "/" yeterli).
+# Sira onemli, ilk uyan grup kazanir (.env.bak -> env, docker-compose.yml -> repo, index.php.bak -> yedek)
+DEF_SENS_GROUPS='env /\.env(\.[a-z0-9_-]+)*$|[a-z0-9_-]\.env$
+repo /\.(git|svn|hg)(/|$)|/(\.ds_store|\.gitlab-ci\.ya?ml|docker-compose[a-z0-9._-]*\.ya?ml|dockerfile)$
+anahtar \.(pem|key|p12|pfx|jks|keystore|ppk|crt|cer)$|/(id_rsa|id_dsa|id_ecdsa|id_ed25519)(\.pub)?$|/\.htpasswd$
+yedek \.(bak|old|orig|backup|save|swp|tmp)$|\.[a-z0-9]+~$
+db \.(sql|db|sqlite|sqlite3|mdb|accdb|dump|bson)(\.(gz|zip|bz2|xz|7z))?$
+log \.log(\.[0-9]+)?(\.gz)?$
+arsiv \.(zip|tar|tgz|gz|7z|rar|bz2|xz|war|jar)$
+config \.(ya?ml|toml|ini|conf|cfg|config|properties)$|/appsettings[a-z0-9._-]*\.json$|/wp-config\.php
+meta /(package\.json|package-lock\.json|composer\.json|composer\.lock|yarn\.lock|gemfile(\.lock)?|requirements\.txt)$
+dokuman \.(xlsx|xls|csv|docx|doc|pdf|odt|ods)$'
+SENS_DOCS="${SENS_DOCS:-1}"   # 0 = dokuman grubu (pdf, xlsx, csv ...) kapali
+if [ "$SENS_DOCS" != 1 ]; then DEF_SENS_GROUPS=$(printf '%s\n' "$DEF_SENS_GROUPS" | grep -v '^dokuman '); fi
+# varsayilan SENS_RE = tum grup regex'lerinin birlesimi. "" = hassas dosya analizi kapali,
+# "+" ile baslarsa eklenir (eklenen kisma uyan ama hicbir gruba girmeyen deger -> [diger])
+DEF_SENS_RE=$(printf '%s\n' "$DEF_SENS_GROUPS" | awk '{ sub(/^[^ ]+ /, ""); r = r (r == "" ? "" : "|") $0 } END { print r }')
+SENS_RE="${SENS_RE-$DEF_SENS_RE}"
+case $SENS_RE in +*) SENS_RE="$DEF_SENS_RE|${SENS_RE#+}" ;; esac
+SENS_GROUPS=$DEF_SENS_GROUPS
+# aday: tirnakli, bosluk / virgul / tirnak icermeyen deger (JSON'daki \" kapanisi dahil); siniflandirma sens_check
+SENS_CAND_RE="${JQ}[^\"'\`[:space:],\\\\]+\\\\?${JQ}"
+# Source map (adim 2b): JS'in isaret ettigi .map dosyalari
+MAX_MAP_SIZE="${MAX_MAP_SIZE:-100000000}"   # bundan buyuk map indirilmez / gomulu map cozulmez
+MAP_GUESS="${MAP_GUESS:-0}"                 # 1 = referansi olmayan JS icin <js_url>.map dene (sadece scope ici)
+MAP_SKIP_VENDOR="${MAP_SKIP_VENDOR:-1}"     # 1 = node_modules/, webpack/bootstrap, (webpack)/ kaynaklari atla
+# Hassas referans dogrulama (adim 3b) ve JSON rapor
+VERIFY="${VERIFY:-0}"           # 1 = hassas dosya referanslarini kontrol et (HEAD + Range GET; varsayilan KAPALI)
+VERIFY_MAX="${VERIFY_MAX:-200}" # en fazla bu kadar URL kontrol edilir
+VERIFY_RATE="${VERIFY_RATE:-5}" # dogrulama istekleri icin saniyede en fazla istek (0 = sinirsiz)
+JSON="${JSON:-1}"               # 0 = <ad>.json yazma
 # 2a) Bilinen formatli anahtarlar (AWS, Google, GitHub, Slack, Stripe, JWT, PEM)
 DEF_SECRET_RE='AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|gh[pousr]_[0-9A-Za-z]{36}|xox[baprs]-[0-9A-Za-z-]{10,48}|sk_live_[0-9A-Za-z]{16,}|pk_live_[0-9A-Za-z]{16,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{6,}|-----BEGIN [A-Z ]*PRIVATE KEY-----'
 SECRET_RE="${SECRET_RE:-$DEF_SECRET_RE}"
@@ -225,8 +293,10 @@ done
 
 # --- gecici calisma klasoru ---
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/bulur.XXXXXX")
-mkdir -p "$WORK/js" "$WORK/res" "$WORK/tmp"
-: > "$WORK/map.tsv"; : > "$WORK/dlstat"; : > "$WORK/js_urls.txt"
+mkdir -p "$WORK/js" "$WORK/res" "$WORK/tmp" "$WORK/maps" "$WORK/mapinfo"
+# map.tsv: indirilen her URL icin "<hash>\t<url>\t<kaynak>"  (kaynak: katana | passive | chunk | map;
+#          chunk/map sonraki asamalar icin ayrildi). Okuyucular sutunlari ADIYLA ($1 $2 $3) kullanir.
+: > "$WORK/map.tsv"; : > "$WORK/dlstat"; : > "$WORK/js_urls.txt"; : > "$WORK/maps.txt"; : > "$WORK/mapstat"
 PPID_PASSIVE=""
 # cikista (Ctrl-C dahil) arka plandaki pasif isi ve TUM torunlarini oldur
 # (waybackurls pipeline icinde torun process -> pkill -P yetmez, agaci gez)
@@ -267,49 +337,404 @@ else
   hashf() { md5sum "$1" | cut -d' ' -f1; }
 fi
 
-# --- worker: indir + neden atlandigini logla ---
-# arguman: "<max-time>\t<url>" (pasif URL'ler daha kisa timeout alir) ya da sadece "<url>"
-dl() {
-  local url=$1 mt=30 tmp h code size first
-  case $url in *$'\t'*) mt=${url%%$'\t'*}; url=${url#*$'\t'} ;; esac
-  tmp=$(mktemp "$WORK/tmp/dl.XXXXXX")
-  code=$(curl -sSL --compressed --connect-timeout 10 --max-time "$mt" --retry 1 \
-           -A "$UA" -o "$tmp" -w '%{http_code}' "$url" 2>/dev/null) || true
-  [ -n "$code" ] || code=000
-  size=$(( $(wc -c < "$tmp") ))
-  first=$(head -c 256 "$tmp" | tr -d ' \t\r\n' | cut -c1)
+# url'den sade host (kucuk harf; sema / kullanici@ / port / yol atilir; IPv6 [::1] koseli kalir)
+urlhost() {
+  local h=${1#*://}
+  h=${h%%[/?#]*}; h=${h##*@}
+  case $h in \[*) h="${h%%]*}]" ;; *) h=${h%%:*} ;; esac
+  printf '%s\n' "$h" | tr '[:upper:]' '[:lower:]'
+}
 
-  if [ "$code" = 000 ]; then
-    detail "    [dl] HATA  baglanti yok / zaman asimi   $url"; echo hata >> "$WORK/dlstat"
-  elif [ "${code#2}" = "$code" ]; then
-    detail "    [dl] HATA  HTTP $code                    $url"; echo hata >> "$WORK/dlstat"
-  elif [ "$size" -le 200 ]; then
-    detail "    [dl] ATLA  cok kucuk (${size}B)          $url"; echo atla >> "$WORK/dlstat"
-  elif [ "$first" = "<" ]; then
-    detail "    [dl] ATLA  JS degil, HTML dondu         $url"; echo atla >> "$WORK/dlstat"
-  else
-    h=$(hashf "$tmp")
-    if [ -e "$WORK/js/$h.js" ]; then
-      rm -f "$tmp"
-      detail "    [dl] OK    ${size}B (ayni icerik zaten var) $url"
-    else
-      mv -f "$tmp" "$WORK/js/$h.js"
-      detail "    [dl] OK    ${size}B                       $url"
+# 0 = dosya bos sayilir: yorumlar (/* */, //) atildiktan sonra sadece bosluk / ; / { } kaliyor
+empty_js() {
+  awk '{ s = s $0 "\n" }
+       END { gsub("/\\*([^*]|\\*+[^*/])*\\*+/", "", s); gsub("//[^\n]*", "", s); gsub(/[ \t\r\n;{}]/, "", s)
+             exit (s == "" ? 0 : 1) }' "$1"
+}
+
+# taban URL + referans -> mutlak http(s) URL (. ve .. cozulur; query/fragment korunur).
+# referans baska semadaysa (data:, javascript: ...) ya da taban mutlak degilse bos doner
+urljoin() {
+  awk -v b="$1" -v r="$2" 'BEGIN {
+    if (r ~ /^[A-Za-z][A-Za-z0-9+.-]*:/) { if (tolower(r) ~ /^https?:\/\//) print r; exit }
+    if (!match(b, /^[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\/?#]*/)) exit
+    org = substr(b, 1, RLENGTH); bp = substr(b, RLENGTH + 1); sub(/[?#].*$/, "", bp)
+    if (substr(r, 1, 2) == "//") { sc = org; sub(/:.*$/, "", sc); print sc ":" r; exit }
+    q = ""; if (match(r, /[?#]/)) { q = substr(r, RSTART); r = substr(r, 1, RSTART - 1) }
+    if (substr(r, 1, 1) == "/") p = r
+    else { d = bp; sub(/[^\/]*$/, "", d); if (d == "") d = "/"; p = d r }
+    n = split(p, a, "/"); m = 0
+    for (i = 2; i <= n; i++) {
+      if (a[i] == ".")       { if (i == n) S[++m] = ""; continue }
+      if (a[i] == "..")      { if (m > 0) m--; if (i == n) S[++m] = ""; continue }
+      S[++m] = a[i]
+    }
+    o = ""; for (i = 1; i <= m; i++) o = o "/" S[i]; if (o == "") o = "/"
+    print org o q
+  }'
+}
+
+# base64 coz: $1 girdi dosyasi -> $2 cikti (GNU/yeni macOS -d, eski macOS -D, son care openssl)
+b64dec() {
+  base64 -d < "$1" > "$2" 2>/dev/null || base64 -D < "$1" > "$2" 2>/dev/null \
+    || openssl base64 -d -A < "$1" > "$2" 2>/dev/null
+}
+
+# --- tek URL indir; yonlendirmeler ELLE izlenir (curl -L yok, en fazla 5 adim) ---
+# fetch <url> <cikti> <max-time> <max-boyut> [baslik_dosyasi] [ek curl argumanlari...]
+#   (ek argumanlar: -I = HEAD, -r 0-2047 = Range; baslik dosyasi bossa "" verilmeli)
+# Hedef host scope icinde ya da o anki host ile ayni degilse yeni istek ATILMAZ.
+# sonuc (global): F_RC (curl cikis kodu) F_CODE F_CT F_URL (son istenen URL) F_LOC (son Location)
+#                 F_ERR: "" | disari (scope disina yonlendi) | cok (> 5 yonlendirme)
+fetch() {
+  local out rest hops=0 dh=() ex=()
+  [ -z "${5:-}" ] || dh=(-D "$5")
+  [ $# -le 5 ] || ex=("${@:6}")
+  F_URL=$1; F_ERR=""; F_LOC=""
+  while :; do
+    F_RC=0
+    out=$(curl -sS --compressed --connect-timeout 10 --max-time "$3" --retry 1 --max-filesize "$4" \
+            -A "$UA" -o "$2" ${dh[@]+"${dh[@]}"} ${ex[@]+"${ex[@]}"} -w '%{http_code}\t%{content_type}\t%{redirect_url}' \
+            "$F_URL" 2>/dev/null) || F_RC=$?
+    # alanlar tab ile ayrik; bos alan olabilir (read + IFS bos alanlari yutar -> elle ayir)
+    F_CODE=${out%%$'\t'*}; rest=${out#*$'\t'}
+    F_CT=${rest%%$'\t'*};  F_LOC=${rest#*$'\t'}
+    [ "$rest" != "$out" ] || { F_CT=""; F_LOC=""; }
+    [ -n "$F_CODE" ] || F_CODE=000
+    case $F_CODE in 301|302|303|307|308) [ -n "$F_LOC" ] || return 0 ;; *) return 0 ;; esac
+    hops=$((hops + 1))
+    if [ "$hops" -gt 5 ]; then F_ERR=cok; return 0; fi
+    if [ "$(urlhost "$F_LOC")" != "$(urlhost "$F_URL")" ] \
+       && [ "$(printf '%s\n' "$F_LOC" | SCOPE_ONLY=1 scope_filter | cut -f1)" != api ]; then
+      F_ERR=disari; return 0
     fi
-    printf '%s\t%s\n' "$h" "$url" >> "$WORK/map.tsv"
-    echo ok >> "$WORK/dlstat"
-    return 0
+    F_URL=$F_LOC
+  done
+}
+
+# --- source map kesfi (dl icinden, JS kaydedildikten hemen sonra) ---
+# map_discover <js_dosyasi> <taban_url (yonlendirme sonrasi)> <js_url (rapor)> <js_hash> [baslik_dosyasi]
+# sira: SourceMap / X-SourceMap yanit basligi -> dosya sonundaki //# sourceMappingURL= yorumu
+#       (sadece son 4 KB; satir sonunda olmali: string icindeki "//# sourceMappingURL=" sayilmaz)
+#       -> gomulu data: map (yorum 4 KB'tan once baslayabilir; cozulup dosyaya yazilir, istek yok)
+#       -> MAP_GUESS=1 ise <js_url>.map tahmini
+# maps.txt satiri: "<map_url>\t<js_url>\t<js_hash>\t<tur>\t<yerel_dosya>" (tur: baslik|yorum|gomulu|tahmin;
+#                  yerel_dosya sadece gomulu map'te dolu). Scope kontrolu ve indirme adim 2b'de.
+map_discover() {
+  local f=$1 base=$2 ju=$3 h=$4 hd=${5:-} ref="" kind="" off size ln mu
+  if [ -n "$hd" ] && [ -s "$hd" ]; then
+    ref=$(tr -d '\r' < "$hd" | awk 'tolower($0) ~ /^(x-)?sourcemap:/ { sub(/^[^:]*:[ \t]*/, ""); sub(/[ \t]+$/, ""); v = $0 }
+                                    END { if (v != "") print v }')
+    [ -z "$ref" ] || kind=baslik
   fi
-  rm -f "$tmp"
+  if [ -z "$ref" ]; then
+    off=$(grep -aobE '//[#@][[:space:]]*sourceMappingURL=' "$f" 2>/dev/null | tail -n 1 | cut -d: -f1)
+    if [ -n "$off" ]; then
+      size=$(( $(wc -c < "$f") )); ln=$(mktemp "$WORK/tmp/sm.XXXXXX")
+      tail -c +"$((off + 1))" "$f" | head -n 1 > "$ln"
+      case $(head -c 80 "$ln" | sed 's/^\/\/[#@][[:space:]]*sourceMappingURL=//') in
+        data:*) map_inline "$ln" "$ju" "$h"; rm -f "$ln"; return 0 ;;
+      esac
+      if [ "$off" -ge $((size - 4096)) ]; then
+        ref=$(sed -n 's/^\/\/[#@][[:space:]]*sourceMappingURL=\([^[:space:]"'"'"'*]\{1,\}\)[[:space:]]*\(\*\/\)\{0,1\}[[:space:]]*$/\1/p' "$ln")
+        [ -z "$ref" ] || kind=yorum
+      fi
+      rm -f "$ln"
+    fi
+  fi
+  if [ -z "$ref" ] && [ "${MAP_GUESS:-0}" = 1 ]; then ref="${base%%[?#]*}.map"; kind=tahmin; fi
+  [ -n "$ref" ] || return 0
+  mu=$(urljoin "$base" "$ref")
+  if [ -z "$mu" ]; then detail "    [map] ATLA  cozulemeyen referans: $ref   $ju"; return 0; fi
+  printf '%s\t%s\t%s\t%s\t\n' "$mu" "$ju" "$h" "$kind" >> "$WORK/maps.txt"
+  detail "    [map] bulundu ($kind)  $mu   $ju"
+}
+
+# gomulu map: $1 = "//# sourceMappingURL=data:..." ile baslayan satir dosyasi. Sadece base64;
+# MAX_MAP_SIZE'dan buyukse cozulmez. Map URL etiketi: "<js_url>#sourcemap"
+map_inline() {
+  local ln=$1 ju=$2 h=$3 b64 out mh max=${MAX_MAP_SIZE:-100000000} n
+  b64=$(mktemp "$WORK/tmp/b64.XXXXXX"); out=$(mktemp "$WORK/tmp/inl.XXXXXX")
+  # satir sonunda olmali (string icindeki data: map sayilmaz); medya tipinde ;base64 olmali
+  sed -n 's/^\/\/[#@][[:space:]]*sourceMappingURL=data:[^,]*;base64,\([A-Za-z0-9+\/=]\{1,\}\)[[:space:]]*\(\*\/\)\{0,1\}[[:space:]]*$/\1/p' "$ln" > "$b64"
+  n=$(( $(wc -c < "$b64") ))
+  if [ "$n" -le 1 ]; then
+    detail "    [map] ATLA  gomulu map okunamadi (base64 degil / bicim bozuk)   $ju"
+  elif [ $(( (n - 1) * 3 / 4 )) -gt "$max" ]; then
+    detail "    [map] ATLA  gomulu map cok buyuk (>${max}B)   $ju"
+  elif ! b64dec "$b64" "$out" || [ ! -s "$out" ]; then
+    detail "    [map] ATLA  gomulu map base64 cozulemedi   $ju"
+  else
+    mh=$(hashf "$out"); mv -f "$out" "$WORK/maps/$mh.map"
+    printf '%s\t%s\t%s\t%s\t%s\n' "$ju#sourcemap" "$ju" "$h" gomulu "$WORK/maps/$mh.map" >> "$WORK/maps.txt"
+    detail "    [map] bulundu (gomulu)  ${n}B base64   $ju"
+  fi
+  rm -f "$b64" "$out"
+}
+
+# 0 = gecerli source map: JSON nesnesi + "version" + "mappings" alanlari (MAPTOOL: jq | python3)
+map_valid() {
+  case ${MAPTOOL:-} in
+    jq)      jq -e 'type == "object" and has("version") and has("mappings")' "$1" > /dev/null 2>&1 ;;
+    python3) python3 -I -c 'import json,sys
+d = json.load(open(sys.argv[1], "rb"))
+sys.exit(0 if isinstance(d, dict) and "version" in d and "mappings" in d else 1)' "$1" > /dev/null 2>&1 ;;
+    *) return 1 ;;
+  esac
+}
+
+# map_unpack <map> <klasor>: sources[] + sourcesContent[] ->
+#   <klasor>/list.tsv: "i<TAB>ham_yol<TAB>gosterim_yolu<TAB>icerik_var(0|1)" ve <klasor>/<i>.src (icerik)
+# jq / python3 her kaynak icin tek satir basar: i, yol ve icerik JSON string olarak (satir/tab guvenli);
+# awk JSON kacislarini cozer (\\ once bolunur; \uXXXX sadece < 0x80 kontrol karakterleri icin)
+map_unpack() {
+  { case ${MAPTOOL:-} in
+      jq) jq -r '(.sources // []) as $s | (.sourcesContent // []) as $c
+                 | range(0; $s | length) as $i
+                 | "\($i)\t\($s[$i] | tostring | tojson)\t\(if ($c[$i] | type) == "string" then ($c[$i] | tojson) else "null" end)"' "$1" ;;
+      python3) python3 -I -c 'import json,sys
+d = json.load(open(sys.argv[1], "rb"))
+s = d.get("sources") or []; c = d.get("sourcesContent") or []; o = sys.stdout.buffer
+for i, p in enumerate(s):
+    x = c[i] if i < len(c) and isinstance(c[i], str) else None
+    o.write(("%d\t%s\t%s\n" % (i, json.dumps("null" if p is None else str(p), ensure_ascii=False),
+             json.dumps(x, ensure_ascii=False))).encode("utf-8", "surrogatepass"))' "$1" ;;
+    esac; } 2>/dev/null | awk -F'\t' -v d="$2" '
+    function hexv(h,   i, c, v) { v = 0; h = tolower(h); for (i = 1; i <= length(h); i++) { c = index("0123456789abcdef", substr(h, i, 1)) - 1; v = v * 16 + c } return v }
+    function jdec(s,   n, i, a, r, p, c) {
+      if (s == "null") return ""
+      s = substr(s, 2, length(s) - 2); n = split(s, a, /\\\\/); r = ""
+      for (i = 1; i <= n; i++) {
+        p = a[i]
+        gsub(/\\"/, "\"", p); gsub(/\\\//, "/", p); gsub(/\\n/, "\n", p); gsub(/\\t/, "\t", p)
+        gsub(/\\r/, "\r", p); gsub(/\\b/, "\b", p); gsub(/\\f/, "\f", p)
+        while (match(p, /\\u00[0-7][0-9A-Fa-f]/)) {
+          c = hexv(substr(p, RSTART + 4, 2))
+          p = substr(p, 1, RSTART - 1) (c > 0 ? sprintf("%c", c) : "") substr(p, RSTART + RLENGTH)
+        }
+        r = r (i > 1 ? "\\" : "") p
+      }
+      return r
+    }
+    NF >= 3 {
+      raw = jdec($2); gsub(/[\t\n\r]/, " ", raw)
+      # gosterim: webpack:///./src/x.ts, webpack://app/./src/x.ts -> src/x.ts
+      disp = raw; sub(/^[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\/]*\//, "", disp); while (substr(disp, 1, 2) == "./") disp = substr(disp, 3)
+      if (disp == "") disp = raw
+      has = ($3 != "null")
+      if (has) { f = d "/" $1 ".src"; printf "%s", jdec($3) > f; close(f) }
+      print $1 "\t" raw "\t" disp "\t" has > (d "/list.tsv")
+    }'
+}
+
+# --- worker: tek source map indir + dogrula + kaynaklari ac (adim 2b) ---
+# arguman: maps.txt satiri. Kaynak icerikleri hash ile $WORK/js/<hash>.js olur (tekillesir) ve
+# map.tsv'ye "<hash>\t<map_url>::<kaynak_yolu>\tmap" yazilir -> adim 3'te JS ile ayni analiz.
+# $WORK/mapinfo/m.*: "map\t<map_url>\t<js_url>\t<tur>\t<kaynak>\t<icerikli>\t<vendor>\t<js_hash>" + "src\t<yol>\t<c|v|->"
+dlmap() {
+  local mu ju jh kind lf mf size dir mh info i raw disp has sh n=0 nc=0 nv=0 fl
+  local max=${MAX_MAP_SIZE:-100000000}
+  IFS=$'\t' read -r mu ju jh kind lf <<< "$1"
+  if [ -n "$lf" ]; then
+    mf=$lf
+  else
+    mf=$(mktemp "$WORK/tmp/map.XXXXXX")
+    fetch "$mu" "$mf" 60 "$max"
+    size=$(( $(wc -c < "$mf") ))
+    if [ "$F_ERR" = disari ]; then
+      detail "    [map] ATLA  scope disina yonlendi -> $F_LOC   $mu"; echo atla >> "$WORK/mapstat"; rm -f "$mf"; return 0
+    elif [ "$F_ERR" = cok ]; then
+      detail "    [map] HATA  cok fazla yonlendirme (>5)   $mu"; echo hata >> "$WORK/mapstat"; rm -f "$mf"; return 0
+    elif [ "$F_RC" = 63 ] || [ "$size" -gt "$max" ]; then
+      detail "    [map] ATLA  cok buyuk (>${max}B)   $mu"; echo atla >> "$WORK/mapstat"; rm -f "$mf"; return 0
+    elif [ "$F_CODE" = 000 ]; then
+      detail "    [map] HATA  baglanti yok / zaman asimi   $mu"; echo hata >> "$WORK/mapstat"; rm -f "$mf"; return 0
+    elif [ "${F_CODE#2}" = "$F_CODE" ]; then
+      detail "    [map] HATA  HTTP $F_CODE   $mu"; echo hata >> "$WORK/mapstat"; rm -f "$mf"; return 0
+    fi
+  fi
+  if ! map_valid "$mf"; then
+    detail "    [map] ATLA  gecersiz map (JSON degil / version+mappings yok)   $mu"; echo gecersiz >> "$WORK/mapstat"
+    rm -f "$mf"; return 0
+  fi
+  mh=$(hashf "$mf")
+  [ "$mf" = "$WORK/maps/$mh.map" ] || mv -f "$mf" "$WORK/maps/$mh.map"
+  mf="$WORK/maps/$mh.map"
+  dir=$(mktemp -d "$WORK/tmp/mapsrc.XXXXXX"); info=$(mktemp "$WORK/mapinfo/m.XXXXXX")
+  map_unpack "$mf" "$dir"
+  : > "$info.src"
+  if [ -s "$dir/list.tsv" ]; then
+    while IFS=$'\t' read -r i raw disp has; do
+      n=$((n + 1)); fl=-
+      case $raw in
+        *node_modules/*|*webpack/bootstrap*|*'(webpack)/'*)
+          if [ "${MAP_SKIP_VENDOR:-1}" = 1 ]; then nv=$((nv + 1)); fl=v; has=0; fi ;;
+      esac
+      if [ "$has" = 1 ] && [ -s "$dir/$i.src" ]; then
+        sh=$(hashf "$dir/$i.src")
+        if [ -e "$WORK/js/$sh.js" ]; then rm -f "$dir/$i.src"; else mv -f "$dir/$i.src" "$WORK/js/$sh.js"; fi
+        printf '%s\t%s::%s\tmap\n' "$sh" "$mu" "$disp" >> "$WORK/map.tsv"
+        nc=$((nc + 1)); fl=c
+      fi
+      printf 'src\t%s\t%s\n' "$disp" "$fl" >> "$info.src"
+    done < "$dir/list.tsv"
+  fi
+  { printf 'map\t%s\t%s\t%s\t%d\t%d\t%d\t%s\n' "$mu" "$ju" "$kind" "$n" "$nc" "$nv" "$jh"; cat "$info.src"; } > "$info"
+  rm -f "$info.src"; rm -rf "$dir"
+  detail "    [map] OK    $n kaynak ($nc icerikli, $nv vendor atlandi)   $mu"
+  echo ok >> "$WORK/mapstat"
+  [ "${KEEP_JS:-0}" = 1 ] || rm -f "$mf"
+}
+
+# --- hassas dosya referansi: stdin = SENS_CAND_RE adaylari (grep -o, tirnakli), stdout = "grup<TAB>deger" ---
+# deger: tirnaklar atilmis, en az bir harf, <= 250 karakter, bosluksuz. SENS_RE yola uymali; grup =
+# SENS_GROUPS'ta ilk uyan (yoksa "diger": sadece SENS_RE='+...' ile eklenen desenler).
+# Gurultu: node_modules / bower_components ici; sadece uzanti (".zip": dosya secici accept listesi);
+# data:/mailto: vb.; host'tan ibaret URL (https://x.zip); meta dosyasi modul require'i (./package.json);
+# cok anlamli uzantilar (.key .log .config .save .old .db ..): ./ ile baslayan (TS import: ./app.config)
+# atilir, slash'siz deger sadece cift uzantili (index.php.bak), ad'i rakam/_/- iceren ya da bilinen dosya
+# adli (server.key, error.log, web.config) ise kalir (event.key, console.log, menu.save atilir).
+sens_check() {
+  awk '
+    BEGIN {
+      re = ENVIRON["SENS_RE"]; ng = split(ENVIRON["SENS_GROUPS"], GL, "\n")
+      for (i = 1; i <= ng; i++) { k = index(GL[i], " "); GN[i] = substr(GL[i], 1, k - 1); GR[i] = substr(GL[i], k + 1) }
+      dotonly = "^\\.(zip|tar|tgz|gz|7z|rar|bz2|xz|war|jar|sql|db|sqlite3?|mdb|accdb|dump|bson|bak|old|orig|backup|save|swp|tmp|pem|key|p12|pfx|jks|keystore|ppk|crt|cer|log|ya?ml|toml|ini|conf|cfg|config|properties|xlsx?|csv|docx?|pdf|odt|ods)$"
+      amb = "\\.(key|log|config|save|old|backup|tmp|orig|db|cer|dump)$"
+      dext = "\\.(php[0-9]?|aspx?|jsp|js|html?|sql|json|xml|ya?ml|ini|conf|config|env|txt|py|rb|db|tar|zip|gz)\\.[a-z0-9]+$"
+      allow = "^(server|private|public|client|ca|cert|error|errors|access|debug|web|database|db|dump|backup|prod|production|staging|secret|secrets|credentials|master|root|ssl|tls|nginx|apache|httpd|php|mysql|redis|laravel)$"
+    }
+    {
+      v = $0; q1 = substr(v, 1, 1)
+      if (length(v) < 3 || substr(v, length(v), 1) != q1) next
+      v = substr(v, 2, length(v) - 2); sub(/\\$/, "", v)
+      if (re == "" || v == "" || length(v) > 250 || v !~ /[A-Za-z]/ || index(v, "*")) next
+      l = tolower(v)
+      if (l ~ /^(data|javascript|mailto|tel|blob|about):/) next
+      p = l; sub(/[?#].*$/, "", p); abs = 0
+      if (p ~ /^[a-z][a-z0-9+.-]*:\/\// || substr(p, 1, 2) == "//") {
+        sub(/^[a-z0-9+.-]*:?\/\/[^\/]*/, "", p); if (p == "" || p == "/") next; abs = 1
+      }
+      if (index(p, "node_modules/") || index(p, "bower_components/")) next
+      q = (substr(p, 1, 1) == "/") ? p : "/" p
+      if (q !~ re) next
+      g = "diger"; for (i = 1; i <= ng; i++) if (q ~ GR[i]) { g = GN[i]; break }
+      b = q; sub(/^.*\//, "", b)
+      if (b ~ dotonly) next
+      rel = (p ~ /^\.\.?\//)
+      if (g == "meta") {
+        x = p; while (x ~ /^\.\.?\//) sub(/^\.\.?\//, "", x)
+        if (!abs && substr(p, 1, 1) != "/" && !index(x, "/")) next
+      }
+      if (b ~ amb && g != "env" && g != "repo") {
+        if (rel) next
+        if (!abs && !index(p, "/")) { st = b; sub(/\.[^.]*$/, "", st); if (!(b ~ dext || st ~ /[0-9_-]/ || st ~ allow)) next }
+      }
+      print g "\t" v
+    }'
+}
+
+# --- worker: indir + siniflandir + neden atlandigini logla ---
+# arguman (kuyruk satiri): "<max-time>\t<kaynak>\t<url>"   kaynak: katana | passive | chunk | map
+#   (eski bicimler de kabul: "<max-time>\t<url>" ya da sadece "<url>" -> kaynak katana)
+# map.tsv satiri: "<hash>\t<url>\t<kaynak>" (url = kuyruktaki URL; yonlendirme sonrasi degil)
+# Yonlendirmeler fetch() ile ELLE izlenir: hedef host scope icinde ya da o anki host ile ayni
+# degilse yeni istek ATILMAZ -> "ATLA  scope disina yonlendi -> <hedef>".
+# Kaydedilen JS icin source map kesfi (map_discover) burada yapilir.
+# Siniflandirma sirasi (Content-Type + icerik):
+#   cok buyuk (MAX_JS_SIZE) -> HATA (baglanti / HTTP != 2xx) -> javascript|ecmascript: JS (icerige
+#   bakilmaz) -> text/html ya da ilk 512 bayt'ta <!doctype <html <head <body: HTML (soft-404 / SPA)
+#   -> image/ font/ video/ audio/ text/css: JS degil -> json: kabul (log'a "json" notu) ->
+#   text/plain, octet-stream, bos: kabul -> diger tipler: ilk karakter "<" ise JS degil, degilse kabul.
+#   Kabul edilende: MIN_JS_SIZE'dan kucukse "cok kucuk", sadece bosluk/;/{}/yorumsa "bos icerik".
+dl() {
+  local url=$1 mt=30 via=katana tmp hd h size ctl kind html first note=""
+  local max=${MAX_JS_SIZE:-50000000} min=${MIN_JS_SIZE:-20}
+  case $url in *$'\t'*) mt=${url%%$'\t'*}; url=${url#*$'\t'} ;; esac
+  case $url in *$'\t'*) via=${url%%$'\t'*}; url=${url#*$'\t'} ;; esac
+  tmp=$(mktemp "$WORK/tmp/dl.XXXXXX"); hd="$tmp.h"
+  fetch "$url" "$tmp" "$mt" "$max" "$hd"
+  if [ "$F_ERR" = disari ]; then
+    detail "    [dl] ATLA  scope disina yonlendi -> $F_LOC   $url"; echo atla >> "$WORK/dlstat"; rm -f "$tmp" "$hd"; return 0
+  elif [ "$F_ERR" = cok ]; then
+    detail "    [dl] HATA  cok fazla yonlendirme (>5)     $url"; echo hata >> "$WORK/dlstat"; rm -f "$tmp" "$hd"; return 0
+  fi
+  [ "$F_URL" = "$url" ] || note="  (yonlendi -> $F_URL)"
+  size=$(( $(wc -c < "$tmp") ))
+  ctl=${F_CT%%;*}; ctl=$(printf '%s' "$ctl" | tr -d ' \t' | tr '[:upper:]' '[:lower:]'); [ -n "$ctl" ] || ctl=-
+
+  if [ "$F_RC" = 63 ] || [ "$size" -gt "$max" ]; then
+    detail "    [dl] ATLA  cok buyuk (>${max}B)          $url"; echo atla >> "$WORK/dlstat"
+  elif [ "$F_CODE" = 000 ]; then
+    detail "    [dl] HATA  baglanti yok / zaman asimi   $url"; echo hata >> "$WORK/dlstat"
+  elif [ "${F_CODE#2}" = "$F_CODE" ]; then
+    detail "    [dl] HATA  HTTP $F_CODE                    $url"; echo hata >> "$WORK/dlstat"
+  else
+    case $ctl in
+      *javascript*|*ecmascript*) kind=js ;;
+      text/html|application/xhtml+xml) kind=html ;;
+      image/*|font/*|video/*|audio/*|text/css|application/font-*|application/x-font-*) kind=notjs ;;
+      *json*) kind=json ;;
+      text/plain|application/octet-stream|-) kind=sig ;;
+      *) kind=other ;;
+    esac
+    html=0
+    if [ "$kind" != js ]; then
+      # HTML imzasi: ilk 512 bayt, bosluksuz, kucuk harf (<header JS sablonu sayilmaz)
+      html=$(head -c 512 "$tmp" | tr -d ' \t\r\n\000' | tr '[:upper:]' '[:lower:]' \
+               | grep -acE '<!doctype|<html|<head([^e]|$)|<body' || true)
+    fi
+    first=$(head -c 256 "$tmp" | tr -d ' \t\r\n' | cut -c1)
+    if [ "$kind" = html ] || [ "${html:-0}" != 0 ]; then
+      detail "    [dl] ATLA  HTML dondu (soft-404 / SPA fallback)  $ctl  $url"; echo atla >> "$WORK/dlstat"
+    elif [ "$kind" = notjs ] || { [ "$kind" = other ] && [ "$first" = "<" ]; }; then
+      detail "    [dl] ATLA  JS degil ($ctl)   $url"; echo atla >> "$WORK/dlstat"
+    elif [ "$size" -lt "$min" ]; then
+      detail "    [dl] ATLA  cok kucuk (${size}B)          $url"; echo atla >> "$WORK/dlstat"
+    elif [ "$size" -le 65536 ] && empty_js "$tmp"; then
+      detail "    [dl] ATLA  bos icerik (${size}B)         $url"; echo atla >> "$WORK/dlstat"
+    else
+      [ "$kind" != json ] || note="$note  (json)"
+      h=$(hashf "$tmp")
+      if [ -e "$WORK/js/$h.js" ]; then
+        rm -f "$tmp"
+        detail "    [dl] OK    ${size}B  $ctl  (ayni icerik zaten var) $url$note"
+      else
+        mv -f "$tmp" "$WORK/js/$h.js"
+        detail "    [dl] OK    ${size}B  $ctl  $url$note"
+      fi
+      printf '%s\t%s\t%s\n' "$h" "$url" "$via" >> "$WORK/map.tsv"
+      echo ok >> "$WORK/dlstat"
+      # source map kesfi (JS silinmeden once; baz URL = yonlendirme sonrasi son URL)
+      map_discover "$WORK/js/$h.js" "$F_URL" "$url" "$h" "$hd"
+      rm -f "$hd"
+      return 0
+    fi
+  fi
+  rm -f "$tmp" "$hd"
+}
+
+# --- hedef listesinden scope: satir basi sade host (sema/yol/port/kullanici@/*. at, yorumlari atla) ---
+# 127.0.0.1:8080 -> 127.0.0.1 | http://[::1]:8080/x -> [::1] | *.Hedef.example. -> hedef.example
+# (Windows: bastaki UTF-8 BOM atilir; satir sonu \r da atilir). Port scope'ta YOK: ayni host'un
+# tum portlari scope icidir (IP hedefte alt domain eslesmesi yapilmaz, sadece birebir)
+scope_list() {
+  sed $'1s/^\xef\xbb\xbf//' "$1" | awk '
+    { sub(/^[ \t\r]+/, ""); sub(/[ \t\r].*$/, ""); if ($0 == "" || $0 ~ /^#/) next
+      h = tolower($0); sub(/^[a-z][a-z0-9+.-]*:\/\//, "", h); sub(/^\*\./, "", h)
+      sub(/[\/?#].*$/, "", h); sub(/^.*@/, "", h)
+      if (h ~ /^\[/) sub(/\].*$/, "]", h); else sub(/:.*$/, "", h)
+      sub(/\.$/, "", h); if (h != "" && h != "[]") print h }' | sort -u
 }
 
 # --- worker: SADECE api yolu + secret/token cikar (deger bazli, etiketli) ---
-# --- siniflandir: her endpoint'e etiket bas -> "api<TAB>deger" ya da "cloud<TAB>deger" ---
-# goreli yollar (/api/.., a/b) ve host'u tamamen template olanlar (https://${host}/..) -> api
-# mutlak URL (http://, https://, //):
-#   host scope.txt'teki bir hedef ya da alt domaini ise  -> api   (sakarya.bel.tr -> rehber.sakarya.bel.tr)
+# --- siniflandir: her endpoint'e etiket bas -> "api<TAB>deger", "cloud<TAB>deger" ya da "out<TAB>deger" ---
+# goreli yollar (/api/.., a/b) ve host'u tamamen template olanlar (https://${host}/.., wss://${location.host}/ws) -> api
+# mutlak URL (http://, https://, ws://, wss://, //):
+#   host scope.txt'teki bir hedef ya da alt domaini ise  -> api   (hedef.example -> api.hedef.example)
 #   degilse ama CLOUD_RE'ye uyuyorsa (firebase, s3...)    -> cloud (raporda ayri bolum)
-#   ikisi de degilse                                      -> atilir (SCOPE_ONLY=0 ise api olarak kalir)
+#   ikisi de degilse                                      -> out   (rapora girmez, -l log'una yazilir;
+#                                                                   SCOPE_ONLY=0 ise api olarak kalir)
 scope_filter() {
   local on=${SCOPE_ONLY:-1}
   [ -s "$WORK/scope.txt" ] || on=0
@@ -317,17 +742,19 @@ scope_filter() {
     BEGIN { cre = ENVIRON["CLOUD_RE"]; if (on == 1) while ((getline d < sf) > 0) if (d != "") S[++n] = d }
     {
       v = tolower($0)
-      if (v !~ /^(https?:)?\/\//) { print "api\t" $0; next }
-      hst = v; sub(/^(https?:)?\/\//, "", hst); sub(/[\/?#].*$/, "", hst)
-      sub(/^.*@/, "", hst); sub(/:.*$/, "", hst); sub(/\.$/, "", hst)
+      if (v !~ /^((https?|wss?):)?\/\//) { print "api\t" $0; next }
+      hst = v; sub(/^((https?|wss?):)?\/\//, "", hst); sub(/[\/?#].*$/, "", hst)
+      # kullanici@ at; port at (IPv6 [::1]:8080 -> [::1]); sondaki nokta at
+      sub(/^.*@/, "", hst); if (hst ~ /^\[/) sub(/\].*$/, "]", hst); else sub(/:.*$/, "", hst); sub(/\.$/, "", hst)
       # template host: tamamen ${..} ise kalir; ${sub}.x.com gibi ise son } sonrasi kisim karsilastirilir
       if (index(hst, "${")) { sub(/^.*[}]/, "", hst); sub(/^\./, "", hst); if (hst == "") { print "api\t" $0; next } }
       for (i = 1; i <= n; i++) {
         d = S[i]; ld = length(d); lh = length(hst)
-        if (hst == d || (lh > ld && substr(hst, lh - ld) == "." d)) { print "api\t" $0; next }
+        # IP hedef (127.0.0.1, [::1]) sadece birebir; alan adi + alt domainleri
+        if (hst == d || (d !~ /^([0-9.]+|\[.*\])$/ && lh > ld && substr(hst, lh - ld) == "." d)) { print "api\t" $0; next }
       }
       if (cre != "" && hst ~ cre) { print "cloud\t" $0; next }
-      if (on != 1) print "api\t" $0
+      print (on != 1 ? "api" : "out") "\t" $0
     }'
 }
 
@@ -501,7 +928,7 @@ secret_check() {
       return n >= 2.4 * h
     }
     # az rakamli camelCase tanimlayici: Uint8ClampedArray, uniformMatrix4x3fv, Context2D ..
-    # (<= 2 rakam, >= 2 kambur, rakamsiz hali kelime gibi: kambur ort. >= 3.5). Sakarya54 (tek kambur) haric
+    # (<= 2 rakam, >= 2 kambur, rakamsiz hali kelime gibi: kambur ort. >= 3.5). Deneme54 (tek kambur) haric
     function camelid(w,   u, n, i, c, h) {
       if (w !~ /^[A-Za-z][A-Za-z0-9]*$/ || w !~ /[A-Z]/ || w !~ /[a-z]/) return 0
       u = w; if (gsub(/[0-9]/, "", u) > 2) return 0
@@ -540,7 +967,7 @@ secret_check() {
         if (i > n) return 1
       }
       # numarali tanimlayici: kelime + sayi parcalari ayracla (React key:"item-12", "row_3",
-      # "auth_token_3", "col-md-6", "h1-title"). Ayracsiz "Sakarya54" bu kurala GIRMEZ.
+      # "auth_token_3", "col-md-6", "h1-title"). Ayracsiz "Deneme54" bu kurala GIRMEZ.
       if (w ~ /^[A-Za-z0-9]+([._:\/-]+[A-Za-z0-9]+)+$/ && w ~ /[A-Za-z]/) {
         n = split(w, a, /[._:\/-]+/)
         for (i = 1; i <= n; i++) if (!(a[i] ~ /^[0-9]+$/ || a[i] ~ /^[a-z]+[0-9]+$/ || (a[i] ~ /^[A-Za-z]+$/ && wordish(a[i])))) break
@@ -640,9 +1067,10 @@ secret_check() {
 }
 
 extract() {
-  local h=${1:-} url f src na ns
+  local h=${1:-} url f src na ns nh pre sv
   [ -n "$h" ] || return 0
   f="$WORK/js/$h.js"; src=$f
+  # map.tsv: hash -> ilk URL (2. sutun; 3. sutun kaynak turu burada gerekmez)
   url=$(awk -F'\t' -v h="$h" '$1==h{print $2; exit}' "$WORK/map.tsv")
   # minified tek satiri coz: js-beautify varsa okunur hale getir (basarisizsa ham dosya)
   # cok buyuk bundle'lar atlanir (python js-beautify yavas -> tarama takilmasin)
@@ -655,17 +1083,36 @@ extract() {
       rm -f "$WORK/tmp/$h.b.js"
     fi
   fi
+  # JSON icindeki kacisli slash'lar: "https:\/\/x\/api" ve \u002f -> / (yoksa yakalanmaz)
+  pre="$WORK/tmp/$h.pre"; sv="$WORK/tmp/$h.sv"
+  sed -e 's#\\/#/#g' -e 's#\\u002[fF]#/#g' "$src" > "$pre" 2>/dev/null || cp "$src" "$pre"
+  : > "$sv"
   {
+    # hassas dosya referanslari (once: bu degerler endpoint / bulut listesinde TEKRAR gorunmez)
+    # scope: goreli + scope ici -> sens | bulut host -> cloud "[hassas:<grup>] deger" | scope disi -> log
+    if [ -n "${SENS_RE:-}" ]; then
+      grep -aoE "$SENS_CAND_RE" "$pre" 2>/dev/null | sens_check > "$WORK/tmp/$h.sens" || true
+      if [ -s "$WORK/tmp/$h.sens" ]; then
+        cut -f2 "$WORK/tmp/$h.sens" | scope_filter | paste "$WORK/tmp/$h.sens" - \
+          | awk -F'\t' -v u="$url" -v logf="$LOG" -v sv="$sv" '
+              { print $2 > sv }
+              $3 == "api"   { print "sens\t" $1 "\t" $2 }
+              $3 == "cloud" { print "cloud\t[hassas:" $1 "] " $2 }
+              $3 == "out"   { print "    [scope] disarida  " $2 "  <= " u >> logf }' || true
+      fi
+      rm -f "$WORK/tmp/$h.sens"
+    fi
     # genis yakala -> tirnaklari at -> siniflandir (api/cloud) -> api'leri NOISE_RE ile agresif ele
     # cloud satirlari NOISE'a girmez: bucket'taki .js/.png bile bucket adini ele verir
-    # (JSON icindeki kacisli slash'lar: "https:\/\/x\/api" ve \u002f -> / ; yoksa yakalanmaz)
-    sed -e 's#\\/#/#g' -e 's#\\u002[fF]#/#g' "$src" 2>/dev/null \
-      | grep -aoiE "$API_RE" 2>/dev/null \
+    grep -aoiE "$API_RE" "$pre" 2>/dev/null \
       | sed -E 's/^["'\''`]//; s/["'\''`]$//' \
-      | scope_filter > "$WORK/tmp/$h.ep" || true
+      | scope_filter | awk -F'\t' -v sv="$sv" 'BEGIN { while ((getline x < sv) > 0) S[x] = 1 } !($2 in S)' \
+      > "$WORK/tmp/$h.ep" || true
     grep '^cloud	' "$WORK/tmp/$h.ep" || true
+    # scope disi mutlak URL'ler rapora girmez; sadece log'a (dogrudan: -v'de terminali doldurmasin)
+    awk -F'\t' -v u="$url" '$1=="out"{print "    [scope] disarida  " $2 "  <= " u}' "$WORK/tmp/$h.ep" >> "$LOG" || true
     grep '^api	' "$WORK/tmp/$h.ep" | cut -f2- | grep -Eiv "$NOISE_RE" | ep_filter | awk '{print "api\t" $0}' || true
-    rm -f "$WORK/tmp/$h.ep"
+    rm -f "$WORK/tmp/$h.ep" "$pre" "$sv"
     # secret'lar ham dosyadan (beautify bosluk/format degistirebilir)
     # rapor satiri: "[seviye][tur] deger" -> [yuksek][aws-key|google-api|jwt..] bilinen format,
     # [orta|supheli][atama] isim: "deger". grep aday toplar (deger >= 6), gerisi tek awk (secret_check)
@@ -679,7 +1126,8 @@ extract() {
     na=$(awk -F'\t' '$1=="api"{n++}    END{print n+0}' "$WORK/res/$h.tsv")
     ns=$(awk -F'\t' '$1=="secret"{n++; if ($2 ~ /^\[yuksek\]/) y++; else if ($2 ~ /^\[orta\]/) o++; else s++}
                      END{printf "%d (yuksek:%d orta:%d supheli:%d)", n, y, o, s}' "$WORK/res/$h.tsv")
-    detail "    [ara] api:$na secret:$ns   $url"
+    nh=$(awk -F'\t' '$1=="sens"{n++} $1=="cloud" && $2 ~ /^\[hassas:/{n++} END{print n+0}' "$WORK/res/$h.tsv")
+    detail "    [ara] api:$na secret:$ns hassas:$nh   $url"
   else
     rm -f "$WORK/res/$h.tsv"
     detail "    [ara] temiz            $url"
@@ -689,12 +1137,280 @@ extract() {
   echo x >> "$WORK/arastat"
 }
 
+# ======================= VERIFY=1: hassas dosya referansi kontrolu (adim 3b) =======================
+# Sadece VERIFY=1 iken calisir; kapaliyken hassas referanslara HIC istek atilmaz.
+# Her referans kaynak JS'in URL'sine gore mutlak URL'ye cevrilir (/x -> kok, x ve ./x -> JS'in klasoru,
+# map kaynaginda map URL'si baz alinir); sadece scope icindeki hostlar, en fazla VERIFY_MAX URL,
+# istekler arasi VERIFY_RATE (istek/sn) siniri. Once HEAD; HEAD 2xx ya da desteklenmiyorsa (405/501)
+# "Range: bytes=0-2047" ile GET (en fazla 2048 bayt; dosyanin tamami indirilmez, arsivler acilmaz).
+# Durum: referans (sadece JS'te / 2xx degil / HTML soft-404 / kontrol edilmedi), erisilebilir (2xx,
+# HTML degil), dogrulandi (2xx + icerik imzasi: zip PK.., gzip 1f8b, 7z, rar, SQLite, PEM, .env
+# (>= 2 satir AD=), .git/config [core], SQL CREATE TABLE / INSERT INTO).
+
+# sig_check <ilk_2KB_dosyasi> <kucuk_harfli_yol> -> 0 = uzantiya uygun icerik imzasi var
+sig_check() {
+  local f=$1 p=$2 hx
+  hx=$(head -c 16 "$f" | od -An -tx1 | tr -d ' \n')
+  case $p in
+    *.zip|*.jar|*.war|*.xlsx|*.docx|*.odt|*.ods) [ "${hx#504b0304}" != "$hx" ] ;;
+    *.gz|*.tgz)                [ "${hx#1f8b}" != "$hx" ] ;;
+    *.7z)                      [ "${hx#377abcaf271c}" != "$hx" ] ;;
+    *.rar)                     [ "${hx#52617221}" != "$hx" ] ;;
+    *.sqlite|*.sqlite3|*.db)   [ "$(head -c 15 "$f")" = "SQLite format 3" ] ;;
+    *.pem|*.key|*.crt|*.cer|*/id_rsa|*/id_dsa|*/id_ecdsa|*/id_ed25519) grep -aq -- '-----BEGIN' "$f" ;;
+    */.git/config)             grep -aq '^\[core\]' "$f" ;;
+    */.env|*/.env.*|*.env)     [ "$(grep -acE '^[A-Z_][A-Z0-9_]*=' "$f" || true)" -ge 2 ] ;;
+    *.sql|*.dump)              grep -aqiE 'CREATE TABLE|INSERT INTO' "$f" ;;
+    *) return 1 ;;
+  esac
+}
+
+# son yanit blogundan boyut: Content-Range toplami (206) ya da Content-Length
+hdr_len() {
+  [ -s "$1" ] || return 0
+  tr -d '\r' < "$1" | awk '/^HTTP\//{ cl = ""; cr = "" }
+    tolower($0) ~ /^content-length:/ { cl = $2 }
+    tolower($0) ~ /^content-range:/  { cr = $0; sub(/^.*\//, "", cr) }
+    END { print (cr != "" && cr != "*") ? cr : cl }'
+}
+
+# istekler arasi bekleme (VERIFY_RATE istek/sn; 0 = sinirsiz)
+vwait() {
+  if [ -n "$V_SLEEP" ] && [ "$V_NREQ" -gt 0 ]; then sleep "$V_SLEEP"; fi
+  V_NREQ=$((V_NREQ + 1))
+}
+
+# verify_one <url> -> stdout: "durum<TAB>http<TAB>content-type<TAB>boyut<TAB>son_url<TAB>not"
+verify_one() {
+  local u=$1 tmp hd code ct len fin ctl lp get=0 html=0 st=referans note=""
+  tmp=$(mktemp "$WORK/tmp/vf.XXXXXX"); hd="$tmp.h"
+  vwait
+  fetch "$u" "$tmp" 15 1000000000000 "$hd" -I
+  code=$F_CODE; ct=$F_CT; fin=$F_URL; len=$(hdr_len "$hd")
+  case $code in 405|501) len=""; ct="" ;; esac   # HEAD desteklenmiyor: bu yanitin boyut / tipi anlamsiz
+  if [ -n "$F_ERR" ]; then
+    note="yonlendirme: $F_ERR${F_LOC:+ -> $F_LOC}"
+  else
+    case $code in 2??|405|501) get=1 ;; *) note="HTTP $code" ;; esac
+    ctl=$(printf '%s' "${ct%%;*}" | tr -d ' \t' | tr '[:upper:]' '[:lower:]')
+    case $code in 2??) case $ctl in text/html|application/xhtml+xml) get=0; html=1 ;; esac ;; esac
+    if [ "$get" = 1 ]; then
+      : > "$tmp"; vwait
+      fetch "$u" "$tmp" 15 2048 "$hd" -r 0-2047
+      if [ -n "$F_ERR" ]; then
+        get=0; note="yonlendirme: $F_ERR${F_LOC:+ -> $F_LOC}"
+      else
+        code=$F_CODE; fin=$F_URL; [ -z "$F_CT" ] || ct=$F_CT
+        [ -n "$len" ] || len=$(hdr_len "$hd")
+      fi
+    fi
+    ctl=$(printf '%s' "${ct%%;*}" | tr -d ' \t' | tr '[:upper:]' '[:lower:]')
+    case $code in
+      2??)
+        if [ "$html" = 0 ] && [ "$get" = 1 ] && [ -s "$tmp" ]; then
+          html=$(head -c 512 "$tmp" | tr -d ' \t\r\n\000' | tr '[:upper:]' '[:lower:]' \
+                   | grep -acE '<!doctype|<html|<head([^e]|$)|<body' || true)
+        fi
+        case $ctl in text/html|application/xhtml+xml) html=1 ;; esac
+        if [ "${html:-0}" != 0 ]; then note="HTML (soft-404 / SPA fallback)"
+        else
+          st=erisilebilir
+          lp=${fin%%[?#]*}; lp=$(printf '%s' "$lp" | tr '[:upper:]' '[:lower:]')
+          if [ "$get" = 1 ] && [ -s "$tmp" ] && sig_check "$tmp" "$lp"; then st=dogrulandi; fi
+        fi ;;
+      *) [ -n "$note" ] || note="HTTP $code" ;;
+    esac
+  fi
+  rm -f "$tmp" "$hd"
+  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$st" "$code" "${ct:--}" "${len:--}" "$fin" "$note"
+}
+
+# verify_refs: res/*.tsv "sens" satirlari -> $WORK/verify.tsv
+#   "grup<TAB>deger<TAB>mutlak_url<TAB>durum<TAB>http<TAB>content-type<TAB>boyut<TAB>son_url<TAB>not"
+verify_refs() {
+  local grp val base u n=0 line r
+  : > "$WORK/verify.tsv"; : > "$WORK/vres.tsv"; : > "$WORK/vurl.tsv"
+  V_NREQ=0; V_SLEEP=""
+  if [ "${VERIFY_RATE:-5}" != 0 ]; then V_SLEEP=$(awk -v r="${VERIFY_RATE:-5}" 'BEGIN { if (r + 0 > 0) printf "%.3f", 1 / r }'); fi
+  set -- "$WORK"/res/*.tsv
+  [ -e "$1" ] || return 0
+  # hash -> baz URL (map kaynaginda "<map_url>::<yol>" -> map_url)
+  awk -F'\t' 'FNR == NR { if (!($1 in B)) { u = $2
+                            if ($3 == "map") { k = u; while (match(k, /::/)) k = substr(k, RSTART + 2); u = substr(u, 1, length(u) - length(k) - 2) }
+                            B[$1] = u }
+                          next }
+              $1 == "sens" { h = FILENAME; sub(/^.*\//, "", h); sub(/\.tsv$/, "", h); print $2 "\t" $3 "\t" B[h] }' \
+      "$WORK/map.tsv" "$@" > "$WORK/vcand.tsv" || true
+  while IFS=$'\t' read -r grp val base; do
+    u=$(urljoin "$base" "$val")
+    printf '%s\t%s\t%s\n' "$grp" "$val" "$u"
+  done < "$WORK/vcand.tsv" > "$WORK/vres.tsv"
+  # tekil mutlak URL'ler -> scope (her zaman SCOPE_ONLY=1) -> VERIFY_MAX
+  cut -f3 "$WORK/vres.tsv" | awk 'NF && !s[$0]++' > "$WORK/vuniq.txt"
+  SCOPE_ONLY=1 scope_filter < "$WORK/vuniq.txt" | cut -f1 > "$WORK/vtag.txt"
+  paste "$WORK/vuniq.txt" "$WORK/vtag.txt" > "$WORK/vscope.tsv"
+  while IFS=$'\t' read -r u r _; do
+    if [ "$r" != api ]; then
+      detail "    [verify] ATLA  scope disi (istek atilmadi)  $u"
+      printf '%s\treferans\t-\t-\t-\t-\tkontrol edilmedi (scope disi)\n' "$u" >> "$WORK/vurl.tsv"
+    elif [ "$n" -ge "${VERIFY_MAX:-200}" ]; then
+      detail "    [verify] ATLA  VERIFY_MAX (${VERIFY_MAX:-200}) asildi  $u"
+      printf '%s\treferans\t-\t-\t-\t-\tkontrol edilmedi (VERIFY_MAX)\n' "$u" >> "$WORK/vurl.tsv"
+    else
+      n=$((n + 1))
+      # alt kabukta DEGIL (V_NREQ hiz siniri sayaci korunmali)
+      verify_one "$u" > "$WORK/v1.out"; line=$(cat "$WORK/v1.out")
+      printf '%s\t%s\n' "$u" "$line" >> "$WORK/vurl.tsv"
+      detail "    [verify] $(printf '%s' "$line" | awk -F'\t' '{ printf "%-12s %-4s %-28s %sB  %s%s", $1, $2, $3, $4, $5, ($6 != "" ? "  (" $6 ")" : "") }')   $u"
+    fi
+    echo x >> "$WORK/vstat"
+  done < "$WORK/vscope.tsv"
+  # deger satirlarina sonuc ekle (cozulemeyen deger: referans / kontrol edilmedi)
+  awk -F'\t' 'FNR == NR { R[$1] = $2 "\t" $3 "\t" $4 "\t" $5 "\t" $6 "\t" $7; next }
+              { print $1 "\t" $2 "\t" $3 "\t" (($3 != "" && ($3 in R)) ? R[$3] : "referans\t-\t-\t-\t-\tkontrol edilmedi (URL cozulemedi)") }' \
+      "$WORK/vurl.tsv" "$WORK/vres.tsv" > "$WORK/verify.tsv"
+  V_COUNT=$n
+}
+
+# ======================= JSON rapor (<OUTBASE>.json) =======================
+# json_report <cikti>: groups.tsv + res/*.tsv + map.tsv + mapinfo + verify.tsv -> tek JSON nesnesi.
+# Ozet sayilari METIN RAPORLA AYNI degiskenlerden gelir (J_* / N*). Ayni bulgu (tur + kategori + deger)
+# birden cok JS'ten gelirse TEK finding, sources[] her (url, hash) icin bir eleman. Kacis: \ " ve
+# 0x01-0x1f -> \uXXXX; UTF-8 baytlari oldugu gibi gecer (LC_ALL=C: awk bayt bazli calisir).
+json_report() {
+  local mi
+  : > "$WORK/mapinfo.all"
+  for mi in "$WORK"/mapinfo/m.*; do if [ -s "$mi" ]; then cat "$mi" >> "$WORK/mapinfo.all"; fi; done
+  [ -e "$WORK/verify.tsv" ] || : > "$WORK/verify.tsv"
+  awk -F'\t' -v W="$WORK" -v started="${J_STARTED:-}" -v finished="${J_FINISHED:-}" -v args="$ARGS" \
+      -v verify="${VERIFY:-0}" -v sm="${J_SUMMARY:-}" '
+    function esc(s,   o, c) {
+      o = ""
+      while (match(s, /[\\"\001-\037]/)) {
+        c = substr(s, RSTART, 1)
+        o = o substr(s, 1, RSTART - 1) (c == "\\" ? "\\\\" : (c == "\"" ? "\\\"" : sprintf("\\u%04x", ORD[c])))
+        s = substr(s, RSTART + 1)
+      }
+      return o s
+    }
+    function q(s) { return "\"" esc(s) "\"" }
+    function qn(s) { return (s == "" || s == "-") ? "null" : q(s) }
+    function num(x) { return (x ~ /^[0-9]+$/) ? x + 0 : "null" }
+    function host(u,   h) { h = u; sub(/^[A-Za-z][A-Za-z0-9+.-]*:\/\//, "", h); sub(/[\/?#].*$/, "", h); return h }
+    function lastsep(u,   k) { k = u; while (match(k, /::/)) k = substr(k, RSTART + 2); return length(u) - length(k) - 1 }
+    function add(key, typ, cat, lvl, val, g) {
+      if (!(key in T)) { K[++nk] = key; T[key] = typ; C[key] = cat; LV[key] = lvl; V[key] = val; D[key] = DOM[g] }
+      else if (RK[lvl] < RK[LV[key]]) LV[key] = lvl
+      if (!((key SUBSEP g) in FG)) { FG[key, g] = 1; G[key] = G[key] " " g }
+    }
+    function src1(u, h, via,   p, o) {
+      if (via == "map" && (p = lastsep(u)) > 0)
+        o = "{\"url\":" q(substr(u, 1, p - 1)) ",\"hash\":" q(h) ",\"via\":\"map\",\"map_source\":" q(substr(u, p + 2)) "}"
+      else o = "{\"url\":" q(u) ",\"hash\":" q(h) ",\"via\":" q(via) "}"
+      return o
+    }
+    function sources(key,   n, gl, i, hs, nh, j, h, r, o, s, seen) {
+      o = ""; n = split(G[key], gl, " ")
+      for (i = 1; i <= n; i++) {
+        nh = split(HS[gl[i]], hs, " ")
+        for (j = 1; j <= nh; j++) { h = hs[j]
+          for (r = 1; r <= NRW[h]; r++) {
+            if ((RU[h, r] SUBSEP h) in seen) continue
+            seen[RU[h, r], h] = 1; s = src1(RU[h, r], h, RV[h, r]); o = o (o == "" ? "" : ",") s
+          }
+        }
+      }
+      return "[" o "]"
+    }
+    BEGIN {
+      for (i = 1; i < 32; i++) ORD[sprintf("%c", i)] = i
+      RK["high"] = 1; RK["medium"] = 2; RK["suspicious"] = 3; RK["info"] = 4
+      VR["dogrulandi"] = 3; VR["erisilebilir"] = 2; VR["referans"] = 1
+      while ((getline l < (W "/map.tsv")) > 0) {
+        split(l, a, "\t"); if ((a[1] SUBSEP a[2]) in SN) continue
+        SN[a[1], a[2]] = 1; r = ++NRW[a[1]]; RU[a[1], r] = a[2]; RV[a[1], r] = a[3]
+        if (!(a[2] in VIA)) { VIA[a[2]] = a[3]; HU[a[2]] = a[1] }
+      }
+      while ((getline l < (W "/verify.tsv")) > 0) {
+        split(l, a, "\t"); k = a[1] SUBSEP a[2]
+        if (!(k in VB) || VR[a[4]] > VR[VB[k]] || (VR[a[4]] == VR[VB[k]] && VH[k] == "-" && a[5] != "-")) {
+          VB[k] = a[4]; VH[k] = a[5]; VC[k] = a[6]; VL[k] = a[7]; VF[k] = a[8]
+        }
+      }
+      nt = 0; while ((getline l < (W "/scope.txt")) > 0) if (l != "") TG[++nt] = l
+    }
+    {
+      ng++; DOM[ng] = $1; HS[ng] = $3; nh = split($3, hs, " ")
+      for (i = 1; i <= nh; i++) {
+        f = W "/res/" hs[i] ".tsv"
+        while ((getline line < f) > 0) {
+          t = line; sub(/\t.*$/, "", t); v = substr(line, length(t) + 2)
+          if (t == "api") {
+            if (tolower(v) ~ /^wss?:\/\//) add("websocket" SUBSEP v, "websocket", "ws", "info", v, ng)
+            else add("endpoint" SUBSEP v, "endpoint", (v ~ /^([A-Za-z][A-Za-z0-9+.-]*:)?\/\//) ? "absolute" : "relative", "info", v, ng)
+          } else if (t == "secret") {
+            lv = v; sub(/^\[/, "", lv); sub(/\].*$/, "", lv)
+            cat = v; sub(/^\[[a-z]*\]\[/, "", cat); sub(/\].*$/, "", cat)
+            val = v; sub(/^\[[a-z]*\]\[[^]]*\] /, "", val)
+            add("secret" SUBSEP cat SUBSEP val, "secret", cat, (lv == "yuksek") ? "high" : (lv == "orta") ? "medium" : "suspicious", val, ng)
+          } else if (t == "cloud") {
+            cat = "cloud"; val = v
+            if (v ~ /^\[hassas:/) { cat = v; sub(/^\[hassas:/, "", cat); sub(/\].*$/, "", cat); sub(/^\[[^]]*\] /, "", val) }
+            add("cloud" SUBSEP val, "cloud", cat, "info", val, ng)
+          } else if (t == "sens") {
+            cat = v; sub(/\t.*$/, "", cat); val = substr(v, length(cat) + 2); k = cat SUBSEP val
+            st = (k in VB) ? VB[k] : "referans"
+            add("sensitive_file" SUBSEP k, "sensitive_file", cat, (st == "dogrulandi") ? "high" : (st == "erisilebilir") ? "medium" : "info", val, ng)
+          }
+        }
+        close(f)
+      }
+    }
+    END {
+      printf "{\n  \"tool\": \"bulur\",\n  \"started\": %s,\n  \"finished\": %s,\n  \"args\": %s,\n", q(started), q(finished), q(args)
+      printf "  \"targets\": ["; for (i = 1; i <= nt; i++) printf "%s%s", (i > 1 ? ", " : ""), q(TG[i]); printf "],\n"
+      # ozet: "ad=deger ..." (sayilar metin raporla ayni degiskenlerden)
+      n = split(sm, a, " "); for (i = 1; i <= n; i++) { p = index(a[i], "="); S[substr(a[i], 1, p - 1)] = substr(a[i], p + 1) }
+      printf "  \"summary\": {\n"
+      printf "    \"crawled\": %s, \"js_found\": %s, \"js_downloaded\": %s, \"js_unique\": %s,\n", num(S["crawled"]), num(S["js_found"]), num(S["js_downloaded"]), num(S["js_unique"])
+      printf "    \"errors\": %s, \"skipped\": %s,\n", num(S["errors"]), num(S["skipped"])
+      printf "    \"endpoints\": %s, \"websockets\": %s, \"secrets\": {\"high\": %s, \"medium\": %s, \"suspicious\": %s},\n", num(S["endpoints"]), num(S["websockets"]), num(S["high"]), num(S["medium"]), num(S["suspicious"])
+      printf "    \"cloud\": %s, \"sensitive_files\": %s, \"source_maps\": %s, \"duration_s\": %s\n  },\n", num(S["cloud"]), num(S["sensitive_files"]), num(S["source_maps"]), num(S["duration_s"])
+      printf "  \"findings\": ["
+      nf = 0
+      ntp = split("secret endpoint websocket cloud sensitive_file", TP, " ")
+      for (ti = 1; ti <= ntp; ti++) for (lr = 1; lr <= 4; lr++) for (i = 1; i <= nk; i++) {
+        key = K[i]; if (T[key] != TP[ti] || RK[LV[key]] != lr) continue
+        o = "{\"type\":" q(T[key]) ",\"category\":" q(C[key]) ",\"level\":" q(LV[key]) ",\"value\":" q(V[key]) ",\"domain\":" q(D[key]) ",\"sources\":" sources(key)
+        if (T[key] == "sensitive_file") {
+          k = C[key] SUBSEP V[key]
+          if (verify == 1 && (k in VB))
+            o = o ",\"verify\":{\"status\":" q(VB[k]) ",\"http\":" num(VH[k]) ",\"content_type\":" qn(VC[k]) ",\"content_length\":" num(VL[k]) ",\"final_url\":" qn(VF[k]) "}"
+          else o = o ",\"verify\":{\"status\":\"referans\"}"
+        }
+        printf "%s\n    %s}", (nf++ ? "," : ""), o
+      }
+      while ((getline l < (W "/mapinfo.all")) > 0) {
+        split(l, a, "\t"); if (a[1] != "map") continue
+        o = "{\"type\":\"source_map\",\"category\":" q(a[4]) ",\"level\":\"medium\",\"value\":" q(a[2]) ",\"domain\":" q(host(a[3]))
+        o = o ",\"sources\":[{\"url\":" q(a[3]) ",\"hash\":" qn(a[8]) ",\"via\":" qn(VIA[a[3]]) "}]"
+        o = o ",\"map\":{\"sources\":" num(a[5]) ",\"with_content\":" num(a[6]) ",\"vendor_skipped\":" num(a[7]) "}"
+        printf "%s\n    %s}", (nf++ ? "," : ""), o
+      }
+      printf "%s]\n}\n", (nf ? "\n  " : "")
+    }' "$WORK/groups.tsv" > "$1"
+}
+
 # --- opsiyonel araclar: yoksa uyari ver, o adimi atla (script kirilmaz) ---
 JSB=0
 if [ "$BEAUTIFY" = 1 ]; then
   if command -v js-beautify >/dev/null 2>&1; then JSB=1
   else say "    [!] js-beautify yok -> minified JS acilmadan taranacak (kur: npm i -g js-beautify)"; fi
 fi
+# source map JSON'u icin: jq, yoksa python3; ikisi de yoksa adim 2b atlanir (kesif yine log'a yazilir)
+MAPTOOL=""
+if command -v jq >/dev/null 2>&1; then MAPTOOL=jq
+elif command -v python3 >/dev/null 2>&1 && python3 -I -c 'import json' >/dev/null 2>&1; then MAPTOOL=python3; fi
 PTOOL="" HTTPX=0 HTTPX_BIN=""
 if [ "$PASSIVE" = 1 ]; then
   if   command -v gau         >/dev/null 2>&1; then PTOOL=gau
@@ -715,19 +1431,23 @@ if [ "$PASSIVE" = 1 ]; then
 fi
 
 export WORK UA API_RE SECRET_RE SECRET_ASSIGN_RE NOISE_RE VENDOR_RE HOST_RE VERBOSE LOG KEEP_JS JSB BEAUTIFY_MAX
+export MIN_JS_SIZE MAX_JS_SIZE MAX_MAP_SIZE MAP_GUESS MAP_SKIP_VENDOR MAPTOOL
+# shellcheck disable=SC2090   # SENS_CAND_RE regex: tirnaklar bilerek literal
+export SENS_RE SENS_GROUPS SENS_DOCS SENS_CAND_RE
 export SCOPE_ONLY="${SCOPE_ONLY:-1}"
 export CLOUD_RE COMBO_RE MODULE_NS_RE SECRET_ROOTS SECRET_NAME_DENY
 export STRICT="${STRICT:-1}"
-export -f dl extract hashf detail scope_filter ep_filter secret_check
+export -f dl extract hashf detail scope_filter ep_filter secret_check urlhost empty_js
+export -f urljoin b64dec fetch map_discover map_inline map_valid map_unpack dlmap sens_check
 
+# ISO-8601 (+03:00 bicimli ofset; BSD ve GNU date %z -> +0300)
+isodate() { date +%Y-%m-%dT%H:%M:%S%z | sed -E 's/([+-][0-9][0-9])([0-9][0-9])$/\1:\2/'; }
+J_STARTED=$(isodate)
 say "# bulur basladi: $(date) | hedef: $INPUT | sonuc: $OUT$LOGTXT${PTOOL:+ | pasif: $PTOOL}"
 
-# --- hedef domain listesi: girdi satirlarindan sade host cikar (sema/yol/port/*. at, yorumlari atla) ---
-# hem rapor scope filtresi (SCOPE_ONLY) hem pasif kaynak icin kullanilir
-# (Windows: bastaki UTF-8 BOM atilir; satir sonu \r zaten [[:space:]] ile gider)
-sed $'1s/^\xef\xbb\xbf//' "$INPUT" | grep -v '^[[:space:]]*#' \
-  | sed -E 's/^[[:space:]]+//; s/[[:space:]].*$//; s|^[A-Za-z]+://||; s|^\*\.||; s|[/:?#].*$||; s|\.$||' \
-  | tr '[:upper:]' '[:lower:]' | grep . | sort -u > "$WORK/scope.txt" || true
+# --- hedef domain listesi (scope_list): hem rapor scope filtresi (SCOPE_ONLY), hem pasif kaynak,
+# hem de indirmede yonlendirme kontrolu icin kullanilir
+scope_list "$INPUT" > "$WORK/scope.txt" || true
 
 # --- 1b) pasif kaynak (arka planda, katana ile PARALEL): arsivden .js URL'leri ---
 : > "$WORK/passive_raw.txt"
@@ -736,7 +1456,7 @@ if [ "$PASSIVE" = 1 ]; then
   (
     if [ "$PTOOL" = gau ]; then gau --threads 5 < "$WORK/pdomains.txt"
     else waybackurls -no-subs < "$WORK/pdomains.txt"; fi 2>"$WORK/passive_err.log" \
-      | grep -aiE '^https?://[^?#]*\.js([?#]|$)' > "$WORK/passive_raw.txt" || true
+      | grep -aiE '^https?://[^?#]*\.(m|c)?js([?#]|$)' > "$WORK/passive_raw.txt" || true
   ) &
   PPID_PASSIVE=$!
   say "$(ts) [*] pasif: $PTOOL arka planda calisiyor ($(wc -l < "$WORK/pdomains.txt" | tr -d ' ') domain)"
@@ -745,7 +1465,7 @@ fi
 # --- 1) katana ile JS URL'leri (canli log) ---
 NTARGET=$(grep -c '[^[:space:]]' "$INPUT" || true)
 T0=$SECONDS
-say "$(ts) [*] 1/3 Katana crawl: $NTARGET hedef, derinlik=$DEPTH${KTIME:+, hedef basina max $KTIME}"
+say "$(ts) [*] 1/4 Katana crawl: $NTARGET hedef, derinlik=$DEPTH${KTIME:+, hedef basina max $KTIME}"
 [ "$VERBOSE" = 1 ] || say "         (gezilen her URL'yi gormek icin -v; sadece bulunan JS'ler listelenir)"
 KARGS=(-list "$INPUT" -jc -d "$DEPTH" -c "$CONC" -p "$KPAR" -silent)
 [ -n "$KTIME" ] && KARGS+=(-ct "$KTIME")
@@ -762,7 +1482,7 @@ katana "${KARGS[@]}" 2>"$WORK/katana_err.log" \
         hu=$0; sub(/^https?:\/\//,"",hu); sub(/[\/:].*/,"",hu)
         if (!(hu in H)) { H[hu]=1; hosts++ }
         l = tolower($0)
-        if (l ~ /^https?:\/\/[^?]*\.js([?]|$)/ && !seen[$0]++) {
+        if (l ~ /^https?:\/\/[^?]*\.(m|c)?js([?]|$)/ && !seen[$0]++) {
           u = l; sub(/[?#].*/, "", u); n = split(u, a, "/")
           if (l ~ hre)         { emit("    [js] ELENDI (3rd-party) " $0); skip++ }
           else if (a[n] ~ vre && u !~ cre) { emit("    [js] ELENDI (vendor)    " $0); skip++ }
@@ -784,8 +1504,8 @@ if [ "$NCRAWL" -eq 0 ]; then
   tail -n 5 "$WORK/katana_err.log" | sed 's/^/        /' | sink
 fi
 
-# indirme kuyrugu: "<max-time>\t<url>"
-awk '{print 30 "\t" $0}' "$WORK/js_urls.txt" > "$WORK/queue.txt"
+# indirme kuyrugu: "<max-time>\t<kaynak>\t<url>" (kaynak map.tsv'nin 3. sutununa gider)
+awk '{print 30 "\tkatana\t" $0}' "$WORK/js_urls.txt" > "$WORK/queue.txt"
 
 # --- 1c) pasif sonuclari birlestir: query at + dedup -> 3rd-party/vendor ele -> httpx canli ---
 if [ -n "$PPID_PASSIVE" ]; then
@@ -815,7 +1535,7 @@ if [ -n "$PPID_PASSIVE" ]; then
   fi
   NPALIVE=$(wc -l < "$WORK/passive_alive.txt" | tr -d ' ')
   while IFS= read -r u; do detail "    [js] bulundu (pasif)    $u"; done < "$WORK/passive_alive.txt"
-  awk -v mt="$P_MAXTIME" '{print mt "\t" $0}' "$WORK/passive_alive.txt" >> "$WORK/queue.txt"
+  awk -v mt="$P_MAXTIME" '{print mt "\tpassive\t" $0}' "$WORK/passive_alive.txt" >> "$WORK/queue.txt"
   say "$(ts)     -> pasif: $NPRAW arsiv JS URL, $NPCAND yeni (dedup/filtre sonrasi), $NPALIVE indirilecek$([ "$HTTPX" = 1 ] && echo ' (httpx canli)')"
   if [ "$NPRAW" -eq 0 ] && [ -s "$WORK/passive_err.log" ]; then
     tail -n 3 "$WORK/passive_err.log" | sed 's/^/        /' | sink
@@ -825,7 +1545,7 @@ NQUEUE=$(wc -l < "$WORK/queue.txt" | tr -d ' ')
 
 # --- 2) paralel indir ---
 T0=$SECONDS
-say "$(ts) [*] 2/3 JS dosyalari indiriliyor ($DL_JOBS paralel)..."
+say "$(ts) [*] 2/4 JS dosyalari indiriliyor ($DL_JOBS paralel)..."
 : > "$WORK/dlstat"
 tr '\n' '\0' < "$WORK/queue.txt" | xargs -0 -P "$DL_JOBS" -n 1 bash -c 'dl "$1"' _ &
 watch_progress "$!" "$NQUEUE" "$WORK/dlstat" "indiriliyor:"
@@ -833,21 +1553,69 @@ NFILES=$(find "$WORK/js" -type f -name '*.js' | wc -l | tr -d ' ')
 NOK=$(grep -c '^ok$' "$WORK/dlstat" || true)
 NERR=$(grep -c '^hata$' "$WORK/dlstat" || true)
 NATL=$(grep -c '^atla$' "$WORK/dlstat" || true)
+NUNIQ=$NFILES
 say "$(ts)     -> $NOK indirildi ($NFILES benzersiz icerik), $NERR hata, $NATL atlandi ($((SECONDS - T0))s)"
+
+# --- 2b) source map: maps.txt (dl icinde bulunan referanslar) -> tekille -> scope -> indir/dogrula/ac ---
+# kaynak icerikleri $WORK/js'e eklenir (map.tsv kaynak turu "map") ve adim 3'te ayni analizden gecer
+T0=$SECONDS
+NMAPREF=$(awk -F'\t' '!s[$1]++' "$WORK/maps.txt" | wc -l | tr -d ' ')
+if [ "$NMAPREF" = 0 ]; then
+  say "$(ts) [*] 2b/4 source map: referans yok$([ "$MAP_GUESS" = 1 ] || echo ' (MAP_GUESS=1 ile <js>.map tahmini acilabilir)')"
+elif [ -z "$MAPTOOL" ]; then
+  say "$(ts) [*] 2b/4 source map: $NMAPREF referans"
+  say "    [!] jq/python3 yok -> source map analizi atlaniyor"
+else
+  # gomulu (yerel dosyali) map'ler istek gerektirmez; digerleri sadece scope iciyse indirilir
+  awk -F'\t' '!s[$1]++' "$WORK/maps.txt" > "$WORK/maps_u.txt"
+  cut -f1 "$WORK/maps_u.txt" | SCOPE_ONLY=1 scope_filter | cut -f1 | paste "$WORK/maps_u.txt" - \
+    | awk -F'\t' -v q="$WORK/mapq.txt" -v logf="$LOG" '
+        $5 != "" || $6 == "api" { print $1 "\t" $2 "\t" $3 "\t" $4 "\t" $5 > q; next }
+        { print "    [map] ATLA  scope disi map URL (istek atilmadi)  " $1 "   " $2 >> logf; n++ }
+        END { print n + 0 }' > "$WORK/mapout.txt"
+  [ -e "$WORK/mapq.txt" ] || : > "$WORK/mapq.txt"
+  NMAPQ=$(wc -l < "$WORK/mapq.txt" | tr -d ' ')
+  say "$(ts) [*] 2b/4 source map: $NMAPREF referans, $NMAPQ islenecek, $(cat "$WORK/mapout.txt") scope disi ($MAPTOOL)"
+  : > "$WORK/mapstat"
+  # shellcheck disable=SC2016   # $1 alt bash'te acilir (dl / extract satirlariyla ayni kalip)
+  tr '\n' '\0' < "$WORK/mapq.txt" | xargs -0 -P "$DL_JOBS" -n 1 bash -c 'dlmap "$1"' _ &
+  watch_progress "$!" "$NMAPQ" "$WORK/mapstat" "map:        "
+  NMOK=$(grep -c '^ok$' "$WORK/mapstat" || true)
+  NMINV=$(grep -c '^gecersiz$' "$WORK/mapstat" || true)
+  NMERR=$(grep -c '^hata$' "$WORK/mapstat" || true)
+  NMSRC=$(awk -F'\t' '$3=="map"{n++} END{print n+0}' "$WORK/map.tsv")
+  say "$(ts)     -> $NMOK map acildi ($NMSRC icerikli kaynak), $NMINV gecersiz, $NMERR hata ($((SECONDS - T0))s)"
+fi
 
 # --- 3) cikar (islenen JS hemen silinir; KEEP_JS=1 ile saklanir) ---
 T0=$SECONDS
-say "$(ts) [*] 3/3 API yolu / secret cikariliyor..."
+NFILES=$(find "$WORK/js" -type f -name '*.js' | wc -l | tr -d ' ')   # map kaynaklari dahil
+say "$(ts) [*] 3/4 API yolu / secret / hassas dosya cikariliyor ($NFILES dosya)..."
 : > "$WORK/arastat"
+# dosya adlari md5 hash (sadece [0-9a-f]) -> satir bazli xargs guvenli
+# shellcheck disable=SC2038
 find "$WORK/js" -type f -name '*.js' -exec basename {} .js \; \
   | xargs -P "$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)" -n 1 bash -c 'extract "$1"' _ &
 watch_progress "$!" "$NFILES" "$WORK/arastat" "araniyor:   "
+
+# --- 3b) VERIFY=1: hassas dosya referanslarini kontrol et (kapaliyken HIC istek yok) ---
+: > "$WORK/verify.tsv"; : > "$WORK/vstat"; V_COUNT=0
+if [ "$VERIFY" = 1 ]; then
+  T0=$SECONDS
+  say "$(ts) [*] 3b/4 hassas dosya dogrulama (VERIFY=1; en fazla $VERIFY_MAX URL, $([ "$VERIFY_RATE" = 0 ] && echo 'hiz siniri yok' || echo "$VERIFY_RATE istek/sn"), HEAD + Range 0-2047)..."
+  verify_refs
+  say "$(ts)     -> $V_COUNT URL kontrol edildi: $(awk -F'\t' '{ n[$4]++ } END { printf "%d dogrulandi, %d erisilebilir, %d referans", n["dogrulandi"], n["erisilebilir"], n["referans"] }' "$WORK/verify.tsv") (deger bazli, $((SECONDS - T0))s)"
+fi
 
 # --- rapor: once SECRET ozeti, sonra domain -> URL -> api yollari ---
 # ayni JS tek blokta: URL varyantlari (?v=.., #.., :443/:80, host harf buyuklugu) ve ayni
 # icerik (ayni hash, farkli yol/host: www/yalin host, Moodle requirejs.php/<ad>.js) birlesir
 # (union-find). Gosterilen URL: query'siz olan, sonra en kisa. Diger URL'ler log'a yazilir.
-# groups.tsv: domain<TAB>url<TAB>hash'ler (boslukla)<TAB>diger URL sayisi
+# groups.tsv: domain<TAB>url<TAB>hash'ler (boslukla)<TAB>diger URL sayisi<TAB>gosterim
+# girdi map.tsv: $1 hash, $2 url, $3 kaynak (katana|passive|chunk|map). Ayni hash+url farkli
+# kaynaktan iki kez gelirse TEK sayilir. Kaynak "map" ise url "<map_url>::<kaynak_yolu>": normalize
+# EDILMEZ (kaynak yolunda ?/# olabilir) ve gosterim "<map_url> -> <kaynak_yolu>" olur; ayni icerik
+# hem JS hem map kaynagindan geldiyse JS URL'si tercih edilir.
 awk -F'\t' -v logf="$LOG" '
   function nrm(u,   s, h, r) {
     s = u; sub(/[?#].*$/, "", s)
@@ -858,13 +1626,20 @@ awk -F'\t' -v logf="$LOG" '
   }
   function root(x) { while (P[x] != x) { P[x] = P[P[x]]; x = P[x] } return x }
   function better(a, b,   qa, qb) {
+    if ((a in M) != (b in M)) return !(a in M)
     qa = (a ~ /[?#]/); qb = (b ~ /[?#]/)
     if (qa != qb) return qb
     if (length(a) != length(b)) return length(a) < length(b)
     return (a "") < (b "")
   }
+  function disp(u,   k) {
+    if (!(u in M)) return u
+    k = u; while (match(k, /::/)) k = substr(k, RSTART + 2)
+    return substr(u, 1, length(u) - length(k) - 2) " -> " k
+  }
   $1 != "" && $2 != "" {
-    kh = "h " $1; ku = "u " nrm($2)
+    if ($3 == "map") M[$2] = 1
+    kh = "h " $1; ku = "u " ($3 == "map" ? $2 : nrm($2))
     if (!(kh in P)) P[kh] = kh
     if (!(ku in P)) P[ku] = ku
     a = root(kh); b = root(ku); if (a != b) P[b] = a
@@ -876,20 +1651,20 @@ awk -F'\t' -v logf="$LOG" '
       if (!((r SUBSEP H[i]) in gh)) { gh[r, H[i]] = 1; HS[r] = HS[r] (HS[r] == "" ? "" : " ") H[i] }
       if (!((r SUBSEP U[i]) in gu)) { gu[r, U[i]] = 1; NU[r]++; if (!(r in B) || better(U[i], B[r])) B[r] = U[i] }
     }
-    for (r in B) { split(B[r], sp, "/"); printf "%s\t%s\t%s\t%d\n", sp[3], B[r], HS[r], NU[r] - 1 }
+    for (r in B) { split(B[r], sp, "/"); printf "%s\t%s\t%s\t%d\t%s\n", sp[3], B[r], HS[r], NU[r] - 1, disp(B[r]) }
     for (i = 1; i <= n; i++) {
       r = root("h " H[i])
-      if (U[i] != B[r] && !lg[U[i]]++) print "    [rapor] ayni icerik/varyant: " U[i] "  ->  " B[r] >> logf
+      if (U[i] != B[r] && !lg[U[i]]++) print "    [rapor] ayni icerik/varyant: " disp(U[i]) "  ->  " disp(B[r]) >> logf
     }
   }' "$WORK/map.tsv" | sort -t$'\t' -k1,1 -k2,2 > "$WORK/groups.tsv"
 
 # tek gecis: grup basina sonuc dosyalarini birlestir -> secret / bulut / endpoint bolumleri
 # (endpoint degerleri grup icinde tekillenir ve C sirasina gore dizilir; eski "sort -u" ile ayni)
-: > "$WORK/secrets.txt"; : > "$WORK/cloud.txt"; : > "$WORK/ep.txt"
+: > "$WORK/secrets.txt"; : > "$WORK/cloud.txt"; : > "$WORK/ep.txt"; : > "$WORK/sens.raw"
 awk -F'\t' -v W="$WORK" -v sec="$WORK/secrets.txt" -v cld="$WORK/cloud.txt" \
-    -v ep="$WORK/ep.txt" -v st="$WORK/rstat" '
+    -v ep="$WORK/ep.txt" -v st="$WORK/rstat" -v sns="$WORK/sens.raw" '
   {
-    dom = $1; url = $2; nh = split($3, hs, " "); nal = $4 + 0
+    dom = $1; url = ($5 != "" ? $5 : $2); nh = split($3, hs, " "); nal = $4 + 0
     na = 0; hit = 0; split("", A); split("", L)
     for (i = 1; i <= nh; i++) {
       f = W "/res/" hs[i] ".tsv"
@@ -901,6 +1676,7 @@ awk -F'\t' -v W="$WORK" -v sec="$WORK/secrets.txt" -v cld="$WORK/cloud.txt" \
           printf "%d\t  %-55s  <= %s\n", rk, v, url > sec
         }
         else if (t == "cloud")  printf "  %-55s  <= %s\n", v, url > cld
+        else if (t == "sens")   printf "%s\t%s\n", v, url > sns     # grup<TAB>deger<TAB>url
       }
       close(f)
     }
@@ -909,13 +1685,59 @@ awk -F'\t' -v W="$WORK" -v sec="$WORK/secrets.txt" -v cld="$WORK/cloud.txt" \
     for (i = 2; i <= na; i++) { x = L[i]; for (j = i - 1; j >= 1 && (L[j] "") > (x ""); j--) L[j + 1] = L[j]; L[j + 1] = x }
     if (dom != prev) { printf "\n===== %s =====\n", dom > ep; prev = dom }
     printf "\n[%s]%s\n", url, (nal > 0 ? "  (+" nal " URL: ayni icerik / varyant, bkz. log)" : "") > ep
-    for (i = 1; i <= na; i++) print "  " L[i] > ep
+    # WebSocket (ws:// wss://) degerleri endpoint listesinde kalir, [ws] etiketiyle
+    for (i = 1; i <= na; i++) { w = (tolower(L[i]) ~ /^wss?:\/\//); nws += w; print "  " (w ? "[ws] " : "") L[i] > ep }
     napi += na
   }
-  END { print nhit + 0, napi + 0 > st }' "$WORK/groups.tsv"
+  END { print nhit + 0, napi + 0, nws + 0 > st }' "$WORK/groups.tsv"
 # secret: seviyeye gore (yuksek, orta, supheli), sonra alfabetik; sira sayisi atilir
 sort -u "$WORK/secrets.txt" | cut -f2- > "$WORK/secrets.srt" && mv -f "$WORK/secrets.srt" "$WORK/secrets.txt"
 sort -u -o "$WORK/cloud.txt" "$WORK/cloud.txt"
+# hassas dosya referanslari: ayni (grup, deger) tek satir; kac farkli JS'te (rapor blogu) gectigi
+# "[N dosya]"; gosterilen kaynak alfabetik ilk URL. Grup sirasi sabit (bolum 5b), sonra deger.
+awk -F'\t' '
+  { k = $1 SUBSEP $2; if (!(k in U) || ($3 "") < (U[k] "")) U[k] = $3
+    if (!((k SUBSEP $3) in S)) { S[k, $3] = 1; N[k]++ } G[k] = $1; V[k] = $2 }
+  END {
+    no = split("env db arsiv yedek anahtar log repo config meta dokuman diger", O, " ")
+    for (i = 1; i <= no; i++) R[O[i]] = i
+    for (k in U) printf "%02d\t%s\t%s\t%s\t%d\n", ((G[k] in R) ? R[G[k]] : 99), G[k], V[k], U[k], N[k]
+  }' "$WORK/sens.raw" | sort -t$'\t' -k1,1 -k3,3 \
+  | awk -F'\t' -v vf="$WORK/verify.tsv" -v verify="$VERIFY" '
+      # VERIFY=1: (grup, deger) basina en iyi durum (dogrulandi > erisilebilir > referans)
+      BEGIN { R["dogrulandi"] = 3; R["erisilebilir"] = 2; R["referans"] = 1
+              while ((getline l < vf) > 0) { split(l, a, "\t"); k = a[1] SUBSEP a[2]
+                if (!(k in B) || R[a[4]] > R[B[k]] || (R[a[4]] == R[B[k]] && H[k] == "-" && a[5] != "-")) { B[k] = a[4]; H[k] = a[5]; C[k] = a[6]; N[k] = a[9] } } }
+      $2 != prev { printf "[%s]\n", $2; prev = $2 }
+      { k = $2 SUBSEP $3; vs = ""
+        if (verify == 1) {
+          if (!(k in B)) vs = "  [referans]"
+          else if (B[k] == "referans") vs = "  [referans" (N[k] != "" ? ": " N[k] : "") "]"
+          else vs = "  [" B[k] ": " H[k] " " C[k] "]"
+        }
+        printf "  %-55s  <= %s%s%s\n", $3, $4, ($5 > 1 ? "  [" $5 " dosya]" : ""), vs }' > "$WORK/sens.txt"
+NSENS=$(grep -c '^  ' "$WORK/sens.txt" || true)
+# source map bolumu: erisilebilir (gecerli) her map; ilk 30 kaynak yolu (vendor haric) rapora, gerisi log'a
+: > "$WORK/smap.txt"; NSMAP=0; NSMSRC=0
+for mi in "$WORK"/mapinfo/m.*; do [ -s "$mi" ] && cat "$mi"; printf '\n'; done 2>/dev/null \
+  | awk -F'\t' -v out="$WORK/smap.txt" -v logf="$LOG" -v st="$WORK/smapstat" '
+      function flush(   i, sh) {
+        if (mu == "") return
+        printf "%s\t  [map] %s  <= %s\n", mu, (kind == "gomulu" ? "(gomulu data: URI)" : mu), ju > (out ".u")
+        printf "%s\t    kaynak: %d dosya (%d tanesi icerikli, %d vendor atlandi)\n", mu, n, nc, nv > (out ".u")
+        sh = 0
+        for (i = 1; i <= ns; i++) {
+          if (F[i] != "v" && sh < 30) { sh++; printf "%s\t    %s%s\n", mu, P[i], (F[i] == "c" ? "" : "  (icerik yok)") > (out ".u") }
+          else print "    [map] kaynak  " P[i] (F[i] == "v" ? "  (vendor)" : "") "   <= " mu >> logf
+        }
+        if (ns - nv > 30) printf "%s\t    (+%d kaynak yolu daha: -l log, [map] kaynak)\n", mu, ns - nv - 30 > (out ".u")
+        nm++; tot += n; mu = ""
+      }
+      $1 == "map" { flush(); mu = $2; ju = $3; kind = $4; n = $5; nc = $6; nv = $7; ns = 0; next }
+      $1 == "src" { P[++ns] = $2; F[ns] = $3 }
+      END { flush(); print nm + 0, tot + 0 > st; close(out ".u") }'
+[ -e "$WORK/smap.txt.u" ] && sort -t$'\t' -k1,1 -s "$WORK/smap.txt.u" | cut -f2- > "$WORK/smap.txt"
+read -r NSMAP NSMSRC 2>/dev/null < "$WORK/smapstat" || { NSMAP=0 NSMSRC=0; }
 
 {
   echo "# bulur — $(date)"
@@ -927,22 +1749,57 @@ sort -u -o "$WORK/cloud.txt" "$WORK/cloud.txt"
   if [ -s "$WORK/secrets.txt" ]; then cat "$WORK/secrets.txt"; else echo "  (bulunamadi)"; fi
   echo
   echo "## 2) API YOLLARI / ENDPOINTLER  (domain bazli)"
+  echo "#    [ws] = WebSocket adresi (ws:// / wss://)"
   cat "$WORK/ep.txt"
   echo
   echo "## 3) BULUT SERVISLERI  (scope disi ama ilginc: firebase, s3, azure blob, api gateway... erisimi/izni elle kontrol et)"
+  echo "#    [hassas:<grup>] = bulut adresindeki hassas dosya referansi (bkz. bolum 4)"
   if [ -s "$WORK/cloud.txt" ]; then cat "$WORK/cloud.txt"; else echo "  (bulunamadi)"; fi
+  echo
+  if [ "$VERIFY" = 1 ]; then
+    echo "## 4) HASSAS DOSYA REFERANSLARI  (JS icinde gecen; VERIFY=1 ile kontrol edildi)"
+    echo "#    [referans] sadece JS'te gecer / 2xx degil / HTML (soft-404) | [erisilebilir] 2xx, HTML degil | [dogrulandi] icerik imzasi tuttu"
+  else
+    echo "## 4) HASSAS DOSYA REFERANSLARI  (JS icinde gecen; dosyanin varligi DOGRULANMADI)"
+  fi
+  echo "#    gruplar: env db arsiv yedek anahtar log repo config meta dokuman | [N dosya] = N farkli JS'te geciyor"
+  if [ -s "$WORK/sens.txt" ]; then cat "$WORK/sens.txt"; else echo "  (bulunamadi)"; fi
+  echo
+  echo "## 5) SOURCE MAP  (JS'lerin isaret ettigi .map dosyalari; kaynaklari bolum 1-4'teki analizden gecti)"
+  if [ -s "$WORK/smap.txt" ]; then cat "$WORK/smap.txt"; else echo "  (bulunamadi)"; fi
 } > "$OUT" || { echo "[!] sonuc dosyasi yazilamadi: $OUT" >&2; exit 1; }   # {..} > yonlendirme hatasi set -e'yi tetiklemez
 
 if [ "$KEEP_JS" = 1 ]; then
   JSDIR="${OUTBASE}_js"
   mkdir -p "$JSDIR"
   cp "$WORK"/js/*.js "$WORK/map.tsv" "$JSDIR"/ 2>/dev/null || true
-  say "    [i] JS dosyalari: $JSDIR (hash -> URL: map.tsv)"
+  if [ -n "$(find "$WORK/maps" -type f -name '*.map' 2>/dev/null | head -n 1)" ]; then
+    mkdir -p "$JSDIR/maps"; cp "$WORK"/maps/*.map "$WORK/maps.txt" "$JSDIR/maps"/ 2>/dev/null || true
+  fi
+  say "    [i] JS dosyalari: $JSDIR (map.tsv: hash <TAB> URL <TAB> kaynak; source map'ler: maps/)"
 fi
 
 # ozet sayilari RAPORDAN (tekillestirilmis): grup = ayni JS (URL varyantlari/ayni icerik tek)
-read -r NHIT NAPI 2>/dev/null < "$WORK/rstat" || { NHIT=0 NAPI=0; }
+read -r NHIT NAPI NWS 2>/dev/null < "$WORK/rstat" || { NHIT=0 NAPI=0 NWS=0; }
 NSEC=$(wc -l < "$WORK/secrets.txt" | tr -d ' ')
 NSECL=$(awk '/^  \[yuksek\]/{y++} /^  \[orta\]/{o++} /^  \[supheli\]/{s++} END{printf "yuksek:%d orta:%d supheli:%d", y, o, s}' "$WORK/secrets.txt")
 NCLD=$(wc -l < "$WORK/cloud.txt" | tr -d ' ')
-say "$(ts) [+] Bitti (toplam ${SECONDS}s). $NHIT JS dosyasinda: $NSEC olasi secret ($NSECL), $NAPI api yolu, $NCLD bulut URL -> $OUT$LOGTXT"
+# --- JSON rapor: ozet sayilari yukaridaki METIN degiskenlerinden (iki rapor ayni sayilari gosterir) ---
+DUR=$SECONDS   # metin ozeti ve JSON ayni sureyi gostersin
+JSONTXT=""
+if [ "$JSON" != 0 ]; then
+  J_FINISHED=$(isodate)
+  read -r NSY NSO NSS <<< "$(awk '/^  \[yuksek\]/{y++} /^  \[orta\]/{o++} /^  \[supheli\]/{s++} END{print y+0, o+0, s+0}' "$WORK/secrets.txt")"
+  J_SUMMARY="crawled=$NCRAWL js_found=$NQUEUE js_downloaded=$NOK js_unique=$NUNIQ errors=$NERR skipped=$NATL"
+  J_SUMMARY="$J_SUMMARY endpoints=$NAPI websockets=$NWS high=$NSY medium=$NSO suspicious=$NSS cloud=$NCLD"
+  J_SUMMARY="$J_SUMMARY sensitive_files=$NSENS source_maps=$NSMAP duration_s=$DUR"
+  if json_report "$OUTBASE.json"; then
+    JSONTXT=" | json: $OUTBASE.json"
+    if command -v jq >/dev/null 2>&1 && ! jq empty "$OUTBASE.json" >/dev/null 2>&1; then
+      say "    [!] JSON rapor jq ile dogrulanamadi (gecersiz JSON?): $OUTBASE.json"
+    fi
+  else
+    say "    [!] JSON rapor yazilamadi: $OUTBASE.json"
+  fi
+fi
+say "$(ts) [+] Bitti (toplam ${DUR}s). $NHIT JS dosyasinda: $NSEC olasi secret ($NSECL), $NAPI api yolu$([ "$NWS" != 0 ] && echo " ($NWS websocket)"), $NCLD bulut URL, $NSENS hassas dosya referansi, $NSMAP source map ($NSMSRC kaynak dosya) -> $OUT$JSONTXT$LOGTXT"

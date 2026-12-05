@@ -1,0 +1,8 @@
+#!/bin/sh
+# sahte katana (testler icin): ag'a cikmaz, stdin OKUMAZ.
+# $BULUR_TEST_KATANA_URLS dosyasindaki URL'leri basar (@PORT@ -> $BULUR_TEST_PORT).
+# Argumanlar (-list, -d ...) yok sayilir.
+if [ -z "${BULUR_TEST_KATANA_URLS:-}" ] || [ -z "${BULUR_TEST_PORT:-}" ]; then
+  echo "sahte katana: BULUR_TEST_KATANA_URLS / BULUR_TEST_PORT tanimli degil" >&2; exit 1
+fi
+sed "s/@PORT@/$BULUR_TEST_PORT/g" "$BULUR_TEST_KATANA_URLS"

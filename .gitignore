@@ -1,5 +1,6 @@
 # bulur ciktilari (rapor / log / saklanan JS) - hedef verisi repoya girmesin
 bulur_*.txt
+bulur_*.json
 *.log
 *_js/
 
@@ -13,6 +14,7 @@ scope*.txt
 *.bak.*
 *.tmp
 *.cast
+__pycache__/
 
 # sistem
 .DS_Store

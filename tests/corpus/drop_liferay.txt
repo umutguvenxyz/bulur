@@ -1,0 +1,13 @@
+frontend-js-web/liferay/util/fetch
+frontend-js-web/index
+frontend-js-react-web/index
+frontend-taglib/cards_treeview/js/CardsTreeview
+frontend-taglib-clay/data_set_display/DataSetDisplay
+liferay-amd-loader/loader
+frontend-js-web@5.0.0/liferay/util/navigate
+@liferay/frontend-js-react-web
+@clayui/button
+@clayui/modal
+clay-button/src/ClayButton
+metal-component/lib/Component
+metal-dom/src/dom

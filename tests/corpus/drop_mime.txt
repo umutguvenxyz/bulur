@@ -1,0 +1,12 @@
+application/json
+application/x-www-form-urlencoded
+application/vnd.ms-excel
+application/ld+json
+image/svg+xml
+text/html
+text/x-handlebars-template
+multipart/form-data
+font/woff2
+video/mp4
+message/rfc822
+model/gltf-binary

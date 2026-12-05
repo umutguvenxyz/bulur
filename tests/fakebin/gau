@@ -1,0 +1,8 @@
+#!/bin/sh
+# sahte gau (testler icin): ag'a cikmaz. stdin'deki domain listesini tuketir,
+# $BULUR_TEST_GAU_URLS dosyasindaki URL'leri basar (@PORT@ -> $BULUR_TEST_PORT).
+cat > /dev/null
+if [ -z "${BULUR_TEST_GAU_URLS:-}" ] || [ -z "${BULUR_TEST_PORT:-}" ]; then
+  echo "sahte gau: BULUR_TEST_GAU_URLS / BULUR_TEST_PORT tanimli degil" >&2; exit 1
+fi
+sed "s/@PORT@/$BULUR_TEST_PORT/g" "$BULUR_TEST_GAU_URLS"

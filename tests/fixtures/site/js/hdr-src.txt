@@ -1,0 +1,1 @@
+var hdr = "/api/header/derlenmis"; // SourceMap basligi ile

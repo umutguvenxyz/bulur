@@ -1,0 +1,5 @@
+// src/api/client.ts (sentetik)
+export const users = "/api/v2/internal/users";
+export const cfg = { apiKey: "Pq8Rt5Vw1Xy4aaQZk3k9Lm2" };
+export const tr = "Şehir çıktı	sekme \"tirnak\" ters\\bolu ";
+export const dump = "/backup/map_dump.sql";
